@@ -159,6 +159,8 @@ jobs:
           manifest-path: engine/pixi.toml
           cache: true
           environments: wasm
+      - name: Build build/page (the native harness reads the converted assets in build/assets/converted)
+        run: pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/build_page.sh
       - name: Install Mesa lavapipe (software Vulkan) for the native harness
         run: |
           sudo apt-get update
