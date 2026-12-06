@@ -1,0 +1,17 @@
+name: docs
+
+# The entry points an agent reads: every doc reachable from README.md or AGENT.md, AGENT.md's paths exist, and the
+# hook rules' selftest. Seconds; no toolchain.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  docs:
+    name: docs reachable, hooks selftest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/check_docs.py --selftest && python3 scripts/check_docs.py
+      - run: python3 scripts/hooks.py --selftest

@@ -1,3 +1,4 @@
 build/
 .pixi/
 __pycache__/
+.claude/skills/ludens-*/

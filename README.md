@@ -2,6 +2,8 @@
 
 The showcase sample for the Ludens engine: **Ludens Frontier**, a streamed world that plays in the browser (GitHub Pages).
 
+Agents and new contributors: start at [AGENT.md](AGENT.md) (run `bash scripts/deps.sh`, then the engine's feature index).
+
 This repository is a *consumer* of the engine. The engine's game seam (`game/mode.mojo`, `GameMode`) is what this package
 runs games through; the engine supplies the game, this package decides the exports the page can call.
 
@@ -47,7 +49,7 @@ is the point: the same numbers on both targets.
 - The streamed world (`frontier/`, moved from ludens-engine): its logic, HUD and wrapper, with a native test (26 checks) and wasm exports (`playground_frontier_hash`, `playground_frontier_bodies`), numbers equal on both targets.
 - Not yet: the page for the Frontier, the browser check, the asset pipeline.
 
-See `docs/frontier_plan.md` and `docs/asset-policy.md`.
+See `docs/PLAN.md` (the governing plan; `docs/frontier_plan.md` is its history), `docs/asset-policy.md`, `docs/engine-audit.md` and `docs/reference-baselines.md`.
 
 ## Licence
 

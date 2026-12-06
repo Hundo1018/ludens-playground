@@ -24,3 +24,15 @@ done < deps.lock
 # wgpu-mojo's manifest may still list its own runtime shim, which duplicates ludens-wasm-rt's runtime and
 # breaks the combined link. Drop it from the exported copy. Remove once wgpu-mojo's manifest is clean.
 if grep -q 'wasm_rt\.c' build/deps/wgpu-mojo/wasm.toml; then sed -i '/^c_sources/d' build/deps/wgpu-mojo/wasm.toml; fi
+# The engine's agent skills (.claude/skills/ludens-*) at the pinned rev. Not committed here (.gitignore): they follow
+# deps.lock, so a pin bump brings the matching skills.
+SKILLS=build/deps/ludens-engine/.claude/skills
+if [ -d "$SKILLS" ]; then
+  mkdir -p .claude/skills
+  for d in "$SKILLS"/ludens-*/; do
+    n="$(basename "$d")"
+    rm -rf ".claude/skills/$n" && cp -r "$d" ".claude/skills/$n"
+  done
+else
+  echo "deps: the pinned ludens-engine has no .claude/skills (before ludens-engine #207); no skills copied"
+fi
