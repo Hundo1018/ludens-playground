@@ -1,0 +1,61 @@
+# AGENT.md
+
+Instructions for an agent (or a person) working on ludens-playground, the sample games built on ludens-engine.
+`CLAUDE.md` only imports this file.
+
+## First
+
+1. `bash scripts/deps.sh`: exports the revs pinned in `deps.lock` into `build/deps/` (ludens-core, wgpu-mojo,
+   miniaudio-mojo, ludens-engine), and copies the engine's skills into `.claude/skills/` (`ludens-find-feature`,
+   `ludens-new-game`, `ludens-check-game`; not committed here, they follow the pinned engine rev).
+2. Read `build/deps/ludens-engine/AGENT.md`: how a game uses the engine, features by need, what does not exist yet.
+3. Before writing a system, find it in `build/deps/ludens-engine/docs/FEATURES.md` (every engine and ludens-core
+   module with one line) or `build/deps/ludens-engine/docs/features.json`. `docs/engine-audit.md` lists 10 pieces of this repo's code that
+   re-implemented an engine API; do not add more.
+
+The engine pinned before ludens-engine #207 has no AGENT.md, feature index or skills; `deps.sh` then says so. Search
+`build/deps/ludens-core/docs/STRUCTURE.md` and the module docstrings instead.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `frontier/` | Ludens Frontier, the streamed world (`frontier/mode.mojo` is its `GameMode`) |
+| `arena/` | the arena sample game (`arena/arena_mode.mojo`, a `GameMode` wrapper that adds no behaviour) |
+| `showcase/`, `app/showcase_host.mojo`, `page/showcase/` | the visual showcase page |
+| `app/` | wasm entry points and page hosts: `app/main.mojo` decides the `playground_*` exports |
+| `page/` | the Frontier page (JavaScript) |
+| `tests/*_native.mojo` | native tests; each prints `native ... <hash>` lines the wasm check compares |
+| `scripts/` | build, test and browser checks (below) |
+
+## Build and check
+
+Run from the engine's wasm environment: `pixi run --manifest-path build/deps/ludens-engine/pixi.toml -e wasm <cmd>`.
+
+| Step | Command |
+|---|---|
+| native test | `bash scripts/test_native.sh tests/frontier_world.mojo` |
+| wasm module | `bash scripts/build_wasm.sh` (build/playground.wasm) |
+| native == wasm64 | `bash scripts/check_parity.sh` |
+| showcase page | `bash scripts/build_showcase.sh`, then `node scripts/showcase_check.mjs ...` (README "Visual showcase") |
+| the site | `bash scripts/build_page.sh` (what `.github/workflows/pages.yml` builds and plays) |
+| docs and hooks | `python3 scripts/check_docs.py`, `python3 scripts/hooks.py --selftest` |
+
+Builds and browser checks longer than 10 minutes go to CI: push the branch and read its checks.
+
+## Docs
+
+- `docs/PLAN.md`: the governing plan (it supersedes `docs/frontier_plan.md`, kept as history).
+- `docs/asset-policy.md`: art, animation, sound and fonts are openly licensed only; how assets are fetched and credited.
+- `docs/engine-audit.md`: what this repo wrote that the engine has or should have.
+- `docs/reference-baselines.md`: the reference games and what is measured against them.
+- `docs/design/`: step notes (rendering, motion, crowd, netcode).
+
+## Rules
+
+- Same seed, same inputs, same numbers on native and wasm64; `check_parity.sh` compares them.
+- Assets follow `docs/asset-policy.md`; `scripts/fetch_assets.py --check` runs in CI.
+- A new doc in `docs/` must be named in this file or `README.md` (`scripts/check_docs.py`).
+- Commits: Conventional Commits (`feat(frontier): ...`, `docs: ...`), checked by `.githooks/commit-msg` after
+  `git config core.hooksPath .githooks`. Branches: `feature/<issue>-<topic>`.
+- Engine changes go to ludens-engine (or ludens-core), then the pin in `deps.lock` moves; do not patch `build/deps/`.
