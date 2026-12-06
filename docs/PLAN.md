@@ -85,7 +85,7 @@ Severity order. Each finding names the user feedback item it touches (the user's
 
 ### Work, in order
 
-Each item states its acceptance check, observable from the page or a native test. A step is done when its check passes and its PR is merged. A browser check runs three times inside one CI step on a push to main (a loop in `pages.yml`; once on a pull request since 2026-12-06), so one green run on main counts as three in a row; this replaces the earlier rule of three workflow runs per head.
+Each item states its acceptance check, observable from the page or a native test. A step is done when its check passes and its PR is merged. A browser check runs three times inside one CI step in the nightly run (a loop in `pages.yml`; once on a pull request or a push since 2026-12-06), so one green nightly counts as three in a row; this replaces the earlier rule of three workflow runs per head.
 
 **W2 Frame time shown (F7).** Add `playground_host_set_frame_ms(app, ms: Float64)` in `app/host.mojo`, called from `page/app.js` with the measured frame time. Add `playground_host_frame_ms(app) -> Float64` for the check. Acceptance: `host_check` asserts `frame_ms > 0` after 10 frames and the HUD text shows a value other than `0.0`.
 

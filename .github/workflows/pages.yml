@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "43 18 * * *"  # 02:43 Asia/Taipei: the browser checks three times, on a commit not yet run that way
   workflow_dispatch:
 
 concurrency:
@@ -13,13 +15,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The nightly runs only on a commit no successful nightly of this workflow has run on yet.
+  fresh:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.f.outputs.run }}
+    steps:
+      - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          last="$(gh api "repos/${{ github.repository }}/actions/workflows/pages.yml/runs?event=schedule&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')"
+          echo "last successful nightly: ${last:-none}, now: ${{ github.sha }}"
+          if [ "$last" = "${{ github.sha }}" ]; then echo "run=false"; else echo "run=true"; fi >> "$GITHUB_OUTPUT"
+
   build:
     name: build the page and play it without COOP/COEP
     runs-on: ubuntu-latest
+    needs: fresh
+    if: github.event_name != 'schedule' || needs.fresh.outputs.run == 'true'
     env:
-      # The browser checks marked "three runs" catch flaky behaviour by repeating; a PR runs each once and a push to
-      # main three times (2026-12-06: the repeats were 6.6 of the job's 16.7 min).
-      RUNS: ${{ github.event_name == 'pull_request' && '1' || '3' }}
+      # The browser checks marked "three runs" catch flaky behaviour by repeating. A PR and a push to main run each
+      # once; the nightly (and a manual run) three times (2026-12-06: the repeats were 6.6 of the job's 16.7 min).
+      RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '3' || '1' }}
     steps:
       - uses: actions/checkout@v5
       - name: "Assets - manifest, licences and credits agree"
@@ -63,73 +87,73 @@ jobs:
         run: |
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/look_check.mjs \
             "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?offscreen" 240
-      - name: "Protagonist: a skinned Fox at the player's feet, facing its velocity (scripts/protagonist_check.mjs, three runs on main, one on a PR)"
+      - name: "Protagonist: a skinned Fox at the player's feet, facing its velocity (scripts/protagonist_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/protagonist_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 240 || exit 1
           done
-      - name: "Quarry: the wall is released as the player comes near, falls, and breaks (scripts/physics_check.mjs, three runs on main, one on a PR)"
+      - name: "Quarry: the wall is released as the player comes near, falls, and breaks (scripts/physics_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/physics_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 300 || exit 1
           done
-      - name: "Crowd in a Worker: the worker's crowd equals the page's, step for step (scripts/crowd_worker_check.mjs, three runs on main, one on a PR)"
+      - name: "Crowd in a Worker: the worker's crowd equals the page's, step for step (scripts/crowd_worker_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/crowd_worker_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 300 || exit 1
           done
-      - name: "Guard: a player in the town square is touched once and sent back to the hub (scripts/guard_check.mjs, three runs on main, one on a PR)"
+      - name: "Guard: a player in the town square is touched once and sent back to the hub (scripts/guard_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/guard_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?at=118,128" 300 || exit 1
           done
-      - name: "Ragdoll (B4): the guard's tackle knocks it down; a figure on ball joints falls more than 0.5 m (scripts/ragdoll_check.mjs, three runs on main, one on a PR)"
+      - name: "Ragdoll (B4): the guard's tackle knocks it down; a figure on ball joints falls more than 0.5 m (scripts/ragdoll_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/ragdoll_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?offscreen&at=118,128" 300 || exit 1
           done
-      - name: "Destruction sync (C): a fractured wall on SnapshotServer, two clients' read-back hashes equal the server's at latency 4 (scripts/fracnet_check.mjs, three runs on main, one on a PR)"
+      - name: "Destruction sync (C): a fractured wall on SnapshotServer, two clients' read-back hashes equal the server's at latency 4 (scripts/fracnet_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/fracnet_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?offscreen" 300 || exit 1
           done
-      - name: "Motion matching (E1): the guard runs above 5 m/s and walks below 1.5 m/s; residents walk (scripts/town_motion_check.mjs, three runs on main, one on a PR)"
+      - name: "Motion matching (E1): the guard runs above 5 m/s and walks below 1.5 m/s; residents walk (scripts/town_motion_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/town_motion_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?offscreen&at=112,142" 300 || exit 1
           done
-      - name: "Foot IK (E2): on a 20 degree ramp the IK walker's feet stay within 10 mm, the plain one's are off by more than 50 mm (scripts/foot_ik_check.mjs, three runs on main, one on a PR)"
+      - name: "Foot IK (E2): on a 20 degree ramp the IK walker's feet stay within 10 mm, the plain one's are off by more than 50 mm (scripts/foot_ik_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/foot_ik_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?notown" 300 || exit 1
           done
-      - name: "Visual quality (V): four views, flat-colour share, floating objects, sky gradient, fog, wall variety (scripts/visual_check.py --bounds, three runs on main, one on a PR)"
+      - name: "Visual quality (V): four views, flat-colour share, floating objects, sky gradient, fog, wall variety (scripts/visual_check.py --bounds, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm python3 scripts/visual_check.py \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" build/shots/visual --bounds || exit 1
           done
-      - name: "Sound: four CC0 effects load, a goal starts its sound once, the worklet is fed (scripts/audio_check.mjs, three runs on main, one on a PR)"
+      - name: "Sound: four CC0 effects load, a goal starts its sound once, the worklet is fed (scripts/audio_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/audio_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 300 || exit 1
           done
-      - name: "Camp: a rope on ball joints keeps its length and swings; a cloth banner moves in the wind (scripts/camp_check.mjs, three runs on main, one on a PR)"
+      - name: "Camp: a rope on ball joints keeps its length and swings; a cloth banner moves in the wind (scripts/camp_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/camp_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?notown" 300 || exit 1
           done
-      - name: "Town AI: residents run a behavior tree and watch the player; the guard sees through a cone with line of sight (scripts/town_ai_check.mjs, three runs on main, one on a PR)"
+      - name: "Town AI: residents run a behavior tree and watch the player; the guard sees through a cone with line of sight (scripts/town_ai_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/town_ai_check.mjs \
@@ -147,6 +171,8 @@ jobs:
   native:
     name: native harness on lavapipe, native == wasm numbers
     runs-on: ubuntu-latest
+    needs: fresh
+    if: github.event_name != 'schedule' || needs.fresh.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -184,7 +210,7 @@ jobs:
 
   deploy:
     name: deploy to GitHub Pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [build, native]
     runs-on: ubuntu-latest
     permissions:
