@@ -12,7 +12,8 @@ from scene import Scene
 from hud import Hud
 from render3d import SceneRenderer
 from app.shadow_pass import ShadowPass
-from app.ao_bake import ao_bake
+from app.ao_bake import ao_bake, ao_bvh, ao_rays, ao_from_gpu_hits
+from app.rt_gpu import RtTracer, RtJob, flatten_bvh, rays_to_gpu
 from app.hub_ao import hub_ao_boxes, AO_N, AO_X0, AO_SIZE
 from std.math import sqrt
 from app.net_predict import PredictRun, run_predict_coupled, PREDICT_T, PREDICT_SEED
@@ -164,7 +165,12 @@ struct Host(Movable):
     var shadow: Optional[ShadowPass]  # the sun's depth pass into the mesh pass's shadow map; made on the first shadowed frame
     var shadow_on: Bool  # ?noshadow turns the shadow factor and its pass off; on by default
     var ao_on: Bool  # ?noao turns the ambient-occlusion term off; on by default (W10)
-    var ao_done: Bool  # the AO grid was filled by the GPU trace and set on the mesh pass (once, on the first frame)
+    var ao_done: Bool  # the AO grid is set on the mesh pass (once: from the GPU trace when it lands, else the CPU bake)
+    var ao_tracer: Optional[RtTracer]  # W10: the compute pipeline of the AO trace, kept while its job is in flight
+    var ao_job: Optional[RtJob]  # W10: the AO rays traced on the GPU without blocking; polled once a frame
+    var ao_source: Int  # 0 not set yet, 1 the CPU bake (the GPU trace could not start), 2 the GPU trace
+    var ao_differ: Int  # cells where the GPU grid differs from ao_bake's CPU grid; -1 before the GPU grid lands
+    var ao_frames: Int  # frames from the submit to the GPU grid being set
     var net_run: Optional[PredictRun]  # step 8: the three-colour netcode run for player 0 (server, predicted, shown)
     var net_on: Bool  # the markers are drawn while on
     var fracnet: Optional[FractureNetResult]  # C: the last fracture replication run; its server and client 0 walls are drawn
@@ -251,6 +257,11 @@ struct Host(Movable):
         self.shadow_on = True
         self.ao_on = True
         self.ao_done = False
+        self.ao_tracer = None
+        self.ao_job = None
+        self.ao_source = 0
+        self.ao_differ = -1
+        self.ao_frames = 0
         self.net_run = None
         self.net_on = False
         self.fracnet = None
@@ -327,6 +338,11 @@ struct Host(Movable):
         self.shadow_on = move.shadow_on
         self.ao_on = move.ao_on
         self.ao_done = move.ao_done
+        self.ao_tracer = move.ao_tracer^
+        self.ao_job = move.ao_job^
+        self.ao_source = move.ao_source
+        self.ao_differ = move.ao_differ
+        self.ao_frames = move.ao_frames
         self.b3_job = move.b3_job^
         self.palette_dropped = move.palette_dropped
         self.tier_near = move.tier_near
@@ -400,10 +416,7 @@ struct Host(Movable):
         var light = _light_vp()
         self.renderer.value().set_shadow(self.boot.device(), light, self.shadow_on)
         if self.ao_on and not self.ao_done:  # W10: the floor's occlusion, traced on the GPU over the pillars once
-            var cells = ao_bake(hub_ao_boxes(m.world), AO_N, AO_X0, AO_X0, AO_SIZE)  # ludens-engine#79
-            self.renderer.value().set_ao(self.boot.device(), cells, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
-            m.hud_extra = ["SOFTWARE RAY-TRACED AO"]  # the HUD names the term (W10; a host line, ludens-engine#72)
-            self.ao_done = True
+            self._ao_step(m)
         if self.shadow_on:
             if not self.shadow:
                 self.shadow = ShadowPass(self.boot.device(), WGPUTextureFormat.Depth32Float)
@@ -491,6 +504,43 @@ struct Host(Movable):
         self.skin_fox = self.renderer.value().meshes.add_skinned(f.positions.copy(), f.normals.copy(), f.uv.copy(), f.joints.copy(), f.weights.copy(), f.indices.copy())
         self.renderer.value().textures.load_layer(self.boot.device(), UInt32(1), self.wall.value().copy())
         self.placed = True
+
+    def _ao_step(mut self, mut m: FrontierMode) raises:
+        """W10: the hub floor's AO grid. The first call submits the rays to the GPU (RtTracer.submit, ludens-engine:
+        no blocking poll, so it runs on the web); each later call checks the job, and when it has landed the GPU grid
+        is set and compared cell for cell with ao_bake's CPU grid. If the trace cannot start, the CPU grid is set."""
+        var boxes = hub_ao_boxes(m.world)
+        if not self.ao_job:
+            try:
+                var tracer = RtTracer(self.boot.device())
+                var rays = rays_to_gpu(ao_rays(AO_N, AO_X0, AO_X0, AO_SIZE))
+                self.ao_job = tracer.submit(self.boot.device(), flatten_bvh(ao_bvh(boxes)), rays)
+                self.ao_tracer = tracer^
+                return
+            except e:
+                print("W10: the GPU trace did not start, the CPU bake is used:", e)
+                var cells = ao_bake(boxes, AO_N, AO_X0, AO_X0, AO_SIZE)  # ludens-engine#79
+                self.renderer.value().set_ao(self.boot.device(), cells, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
+                m.hud_extra = ["SOFTWARE RAY-TRACED AO"]  # the HUD names the term (a host line, ludens-engine#72)
+                self.ao_source = 1
+                self.ao_done = True
+                return
+        self.ao_frames += 1
+        if not self.ao_job.value().ready():
+            return
+        var job = self.ao_job.take()
+        var gpu = ao_from_gpu_hits(job.collect(), AO_N, 16)
+        self.ao_tracer = None
+        var cpu = ao_bake(boxes, AO_N, AO_X0, AO_X0, AO_SIZE)
+        var differ = 0
+        for i in range(len(cpu)):
+            if cpu[i] != gpu[i]:
+                differ += 1
+        self.ao_differ = differ
+        self.renderer.value().set_ao(self.boot.device(), gpu, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
+        m.hud_extra = ["GPU RAY-TRACED AO"]
+        self.ao_source = 2
+        self.ao_done = True
 
     def _characters(mut self, player: Vec3, vel: Vec3, view: View) raises:
         """Each frame: the two characters' palettes (one clip sampled at the clock, the rest pose's ancestors applied),
@@ -987,6 +1037,20 @@ def _light_vp() -> List[Float32]:
     # column 3: the translation that maps the depth range [-30, 30] to [0, 1]
     m.append(0.0); m.append(0.0); m.append(0.5); m.append(1.0)
     return m^
+
+
+@export
+def playground_host_ao_stat(app: UInt64, which: Int32) abi("C") -> Int32:
+    """W10: 0 where the AO grid came from (0 not yet, 1 the CPU bake, 2 the GPU trace), 1 cells where the GPU grid
+    differs from the CPU bake (-1 before it lands), 2 frames from the submit to the grid. -1 for another which."""
+    var h = _host(app)
+    if which == 0:
+        return Int32(h[].ao_source)
+    if which == 1:
+        return Int32(h[].ao_differ)
+    if which == 2:
+        return Int32(h[].ao_frames)
+    return -1
 
 
 @export

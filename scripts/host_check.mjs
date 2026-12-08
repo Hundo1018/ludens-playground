@@ -171,6 +171,15 @@ const idle90 = await grab('idle90');
 // feet, plus the circling Fox) gives 385 px on the measured page. A still frame gives 0, so 200 px still means the
 // characters animate.
 if (idle30 && idle60 && idle90) { const n = Math.max(differ(idle30, idle60), differ(idle60, idle90), differ(idle30, idle90)); need(n > 200, `idle: the picture changes between frames 30, 60 and 90 (largest pair ${n} pixels), so the characters animate`); }
+// W10: the hub floor's AO grid is traced on the GPU on the page (RtTracer.submit, no blocking poll) and equals the CPU
+// bake (ludens-engine's ao_bake) cell for cell
+let aoSource = 0;
+for (let i = 0; i < 600; i++) { aoSource = await js('window.host.x.playground_host_ao_stat(window.host.app, 0)'); if (aoSource !== 0) break; await sleep(100); }
+const aoDiffer = await js('window.host.x.playground_host_ao_stat(window.host.app, 1)');
+const aoFrames = await js('window.host.x.playground_host_ao_stat(window.host.app, 2)');
+console.log(`W10 AO: source ${aoSource} (2 = GPU), ${aoFrames} frames from submit to grid, ${aoDiffer} of 1600 cells differ from the CPU bake`);
+need(aoSource === 2, `W10: the AO grid comes from the GPU trace on the page (source ${aoSource})`);
+need(aoDiffer === 0, `W10: the GPU AO grid equals the CPU bake cell for cell (${aoDiffer} of 1600 differ)`);
 // C2, on the page: the wall texture's mip 0 and mip 4 read back from the GPU equal the converted levels exactly
 const texStarted = await js('window.host.x.playground_host_texture_start(window.host.app)');
 need(texStarted === 0, 'C2: the texture readback starts once the wall is on the renderer');
