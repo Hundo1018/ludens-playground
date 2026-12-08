@@ -6,8 +6,8 @@ from frontier.world import Frontier
 from app.hub_ao import hub_ao_boxes, AO_N, AO_X0, AO_SIZE
 from app.ao_bake import ao_bake
 
-comptime WANT_HASH = 661581298
-comptime WANT_OPEN = 1444
+comptime WANT_HASH = 215464116  # re-pinned 2026-12-08: audit A4, the cells' scenery from ludens-core's Pcg32 (was 661581298)
+comptime WANT_OPEN = 1425  # was 1444
 comptime WANT_MIN_PERMILLE = 300
 
 
