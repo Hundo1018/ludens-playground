@@ -162,6 +162,7 @@ struct Host(Movable):
     var crowd_culled: Int  # W11: crowd members outside the view, not skinned, counted since the page started
     var crowd_lod: Bool  # W11: the far-member LOD is on (default); playground_host_crowd_lod(app, 0) turns it off for the palette-drop check
     var palette_used: Int  # matrices in the last frame's skinned palette
+    var pose_hash: UInt32  # FNV-1a of the three characters' palette matrices last frame (the idle-animation check)
     var shadow: Optional[ShadowPass]  # the sun's depth pass into the mesh pass's shadow map; made on the first shadowed frame
     var shadow_on: Bool  # ?noshadow turns the shadow factor and its pass off; on by default
     var ao_on: Bool  # ?noao turns the ambient-occlusion term off; on by default (W10)
@@ -248,6 +249,7 @@ struct Host(Movable):
         self.crowd_culled = 0
         self.crowd_lod = True
         self.palette_used = 0
+        self.pose_hash = 0
         self.shadow = None
         self.shadow_on = True
         self.ao_on = True
@@ -336,6 +338,7 @@ struct Host(Movable):
         self.crowd_culled = move.crowd_culled
         self.crowd_lod = move.crowd_lod
         self.palette_used = move.palette_used
+        self.pose_hash = move.pose_hash
         self.net_run = move.net_run^
         self.net_on = move.net_on
         self.fracnet = move.fracnet^
@@ -519,6 +522,7 @@ struct Host(Movable):
                 pclip = self.fox_clips[2].copy()
         var player_base = len(pal) // 16
         pal.extend(pose_palette(pclip, self.clock)^)
+        self.pose_hash = _pose_hash(pal)
         # crowd (step 7): the live backend's members, each at its own clip phase, one palette each after the two above.
         # The palette is a list of floats, 16 per matrix; pose_id is a matrix index.
         var crowd_rows = List[CrowdRow]()
@@ -1355,6 +1359,23 @@ def playground_host_frontier_teleport(app: UInt64, x: Int32, z: Int32) abi("C") 
         print("playground_host_frontier_teleport:", e)
         h[].world = m^
         return -2
+
+
+def _pose_hash(pal: List[Float32]) -> UInt32:
+    """FNV-1a over every palette float, each rounded to 1e-6 (a pose that moves changes it; a still pose does not)."""
+    var h = UInt32(2166136261)
+    for i in range(len(pal)):
+        var q = UInt64(Int64(Float64(pal[i]) * 1.0e6))
+        for k in range(8):
+            h = (h ^ UInt32((q >> UInt64(8 * k)) & 0xFF)) * UInt32(16777619)
+    return h
+
+
+@export
+def playground_host_pose_hash(app: UInt64) abi("C") -> UInt32:
+    """The idle-animation check: a hash of the three characters' joint matrices (CesiumMan, the circling Fox, the
+    protagonist) as last drawn. Two frames with the same hash hold the same pose; 0 before the first drawn frame."""
+    return _host(app)[].pose_hash
 
 
 @export
