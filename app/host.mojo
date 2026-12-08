@@ -27,6 +27,7 @@ from app.town_blend import TownBlend
 from app.debug_view import DEBUG_NONE, DEBUG_FLAT, DEBUG_SKY
 from app.foot_ik import foot_ik, Slope
 from app.rag_skin import rag_palette, pose_mat, placement
+from app.rag_fit import fitted_ragdoll_spec
 from geometry.mat import Mat4
 from frontier.world import TEXTURE_LAYERS, LAYER_CESIUM, LAYER_PLANKS, LAYER_CONCRETE, tex, flag_grid
 from app.mesh_pass import vertex_normals
@@ -632,7 +633,7 @@ struct Host(Movable):
                     town_yaw.append(0.0)
                 town_rows.append(tn.crowd.pos[k])
             self.town = tn^
-        # V5: the knocked-down guard: CesiumMan on the figure's six bodies, in world space (the item sits at the origin)
+        # V5: the knocked-down guard: CesiumMan on the figure's nine bodies, in world space (the item sits at the origin)
         if self.guard_down > 0 and len(self.rag_now) == 6 and len(pal) // 16 + c.joint_count <= PALETTE_MATRICES:
             var rag_base = len(pal) // 16
             var kk = self.knock_kind if self.knock_kind < len(c.motion) else 0
@@ -793,7 +794,11 @@ struct Host(Movable):
             m.world.teleport(0.0, 0.0)
         if self.knock_pending:
             self.knock_pending = False
-            m.world.knock_down(self.knock_pos, self.knock_dir, self.knock_yaw)
+            # A2: the figure's bodies are fitted to CesiumMan's mesh in its standing pose (the slow walk, frame 0), once
+            if m.world.rag_spec.bodies() == 0 and self.cesium and len(self.cesium.value().motion) > 1:
+                m.world.rag_spec = fitted_ragdoll_spec(self.cesium.value(), self.cesium.value().motion[1], 0)
+            if m.world.rag_spec.bodies() > 0:
+                m.world.knock_down(self.knock_pos, self.knock_dir, self.knock_yaw)
         if not self.town:
             return
         var player = m.world.player_pos()

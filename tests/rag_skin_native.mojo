@@ -1,4 +1,5 @@
-# V5 (and reference baseline B4): CesiumMan skinned to the knocked-down figure's six bodies (app/rag_skin.mojo). The figure
+# V5 (and reference baseline B4): CesiumMan skinned to the knocked-down figure's nine bodies (app/rag_skin.mojo), fitted to
+# the mesh (app/rag_fit.mojo, audit A2): at least 99 % of the standing mesh's vertices lie inside a body. The figure
 # is added in a Frontier and stepped 120 ticks (2 s). Checks, on the joint world positions the palette implies (world_j =
 # D_body * place * model_j): standing, the pelvis joint is within 0.25 m of the pelvis body and the neck joint within
 # 0.35 m of the head body; after the fall the same distances hold (the mesh follows its bodies); no joint is below the
@@ -8,7 +9,8 @@ from geometry.mat import Mat4
 from geometry.vec import Real, Vec3
 from frontier.world import Frontier
 from app.assets import parse_character
-from app.rag_skin import pose_mat, placement, rigid_inverse, joint_body
+from app.rag_skin import pose_mat, placement, rigid_inverse
+from app.rag_fit import joint_body, fitted_ragdoll_spec, standing_vertices
 from app.foot_ik import _model_mats
 
 
@@ -35,6 +37,18 @@ def main() raises:
     var s = Suite("rag_skin_native")
     var c = parse_character(read_file("build/assets/converted/CesiumMan.lcharacter"), 101)
     var f = Frontier()
+    f.rag_spec = fitted_ragdoll_spec(c, c.motion[1], 0)
+    # A2: how much of the standing mesh the bodies hold (the hand layout before it held 318 of 3,273 vertices)
+    var verts = standing_vertices(c, c.motion[1], 0)
+    var inside = 0
+    for v in verts:
+        for b in range(f.rag_spec.bodies()):
+            var d = v - f.rag_spec.centre[b]
+            var h = f.rag_spec.half[b]
+            if abs(d[0]) <= h[0] and abs(d[1]) <= h[1] and abs(d[2]) <= h[2]:
+                inside += 1
+                break
+    print("fitted figure:", f.rag_spec.bodies(), "bodies;", inside, "of", len(verts), "standing vertices inside a body")
     var at = Vec3(5.0, 0.0, 5.0, 0.0)
     f.knock_down(at, Vec3(1.0, 0.0, 0.0, 0.0))
     var rest = List[Mat4]()
@@ -58,8 +72,10 @@ def main() raises:
     var lowest = Real(1e9)
     for p in p1:
         lowest = min(lowest, p[1])
-    print("after 2 s: pelvis joint y", p1[0][1], "m; pelvis joint to body", d_pelvis1, "m; neck joint to head body", d_head1,
+    print("after 2 s: pelvis body y", f.world.state(f.rag.bodies[0]).pos[1], "m (standing", f.rag.rest_pos[0][1], "m); pelvis joint y", p1[0][1], "m; pelvis joint to body", d_pelvis1, "m; neck joint to head body", d_head1,
           "m; lowest joint y", lowest, "m")
+    s.check(f.rag_spec.bodies() == 9, "nine bodies")
+    s.check(inside * 100 >= len(verts) * 99, "at least 99 % of the standing vertices lie inside a body (" + String(inside) + " of " + String(len(verts)) + ")")
     s.check(d_pelvis0 < Real(0.25) and d_head0 < Real(0.35), "standing, the mesh's pelvis and neck sit on their bodies")
     s.check(d_pelvis1 < Real(0.25) and d_head1 < Real(0.35), "after the fall, the mesh's pelvis and neck still sit on their bodies")
     s.check(lowest > Real(-0.05), "no joint is below the ground (lowest " + String(lowest) + " m)")

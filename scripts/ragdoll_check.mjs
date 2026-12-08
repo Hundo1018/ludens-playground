@@ -1,7 +1,10 @@
-// B4 (RDR2's physics reactions): when the guard touches the player it is knocked down. A figure of six bodies on ball
-// joints stands where the guard was and falls under physics; the skinned guard is hidden while it lies there.
-// Checks: no figure before the contact; after it the pelvis starts near 0.65 m (CesiumMan's) and is more than 0.5 m
-// lower within 3 s.
+// B4 (RDR2's physics reactions): when the guard touches the player it is knocked down. A figure of nine bodies on ball
+// joints, fitted to CesiumMan's mesh (app/rag_fit.mojo, audit A2), stands where the guard was and falls under physics;
+// the skinned guard is hidden while it lies there.
+// Checks: no figure before the contact; after it the pelvis body starts standing (above 0.55 m; its fitted centre is
+// 0.695 m) and within 3 s is below half that height. The fitted bodies hold the whole mesh, so the figure lies on them:
+// natively the pelvis settles at 0.228 m on its side (tests/rag_skin_native.mojo), where the hand-laid figure's small
+// boxes went to about 0.1 m; the old "more than 0.5 m lower" was a number for those boxes.
 // usage: node scripts/ragdoll_check.mjs <chrome> <url> [timeout_s=300]
 // The page may be offscreen: the town steps with the simulation (frame), not in the draw path.
 import { spawn } from 'node:child_process';
@@ -42,12 +45,12 @@ for (let i = 0; i < 300 && c === 0; i++) { await sleep(100); c = await contacts(
 need(c >= 1, `the guard touches the player (contacts ${c})`);
 let first = -1;
 for (let i = 0; i < 50 && first === -1; i++) { await sleep(20); first = await pelvis(); }
-need(first > 550, `the figure appears standing (CesiumMan's pelvis is at 0.65 m): pelvis ${first} mm`);
+need(first > 550, `the figure appears standing (the fitted pelvis is at 0.695 m): pelvis ${first} mm`);
 let low = first;
 const samples = [];
 for (let i = 0; i < 30; i++) { await sleep(100); const p = await pelvis(); samples.push(p); if (p < low) low = p; }
 console.log('pelvis mm every 100 ms:', samples.join(' '));
-need(first - low > 500, `the pelvis falls more than 0.5 m within 3 s: ${first} -> ${low} mm`);
+need(low < first / 2, `the pelvis falls below half its standing height within 3 s: ${first} -> ${low} mm`);
 need(low > -200, `the figure stays above the ground: lowest pelvis ${low} mm`);
 console.log(problems.length ? `ragdoll-check: FAIL\n  ${problems.join('\n  ')}` : 'ragdoll-check: PASS');
 done(problems.length ? 1 : 0);
