@@ -529,9 +529,18 @@ struct Host(Movable):
         if not self.ao_job.value().ready():
             return
         var job = self.ao_job.take()
-        var gpu = ao_from_gpu_hits(job.collect(), AO_N, 16)
         self.ao_tracer = None
         var cpu = ao_bake(boxes, AO_N, AO_X0, AO_X0, AO_SIZE)
+        var gpu: List[Float32]
+        try:
+            gpu = ao_from_gpu_hits(job.collect(), AO_N, 16)
+        except e:
+            print("W10: the GPU trace's result could not be read, the CPU bake is used:", e)
+            self.renderer.value().set_ao(self.boot.device(), cpu, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
+            m.hud_extra = ["SOFTWARE RAY-TRACED AO"]
+            self.ao_source = 1
+            self.ao_done = True
+            return
         var differ = 0
         for i in range(len(cpu)):
             if cpu[i] != gpu[i]:
