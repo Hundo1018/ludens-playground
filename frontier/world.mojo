@@ -34,6 +34,7 @@ from procedural.ik_pose import shortest_arc
 from embed.world import unpack_body
 from procedural.camera_math import CameraPose, Frustum
 from std.math import sqrt
+from scheduler.rng import Pcg32
 
 comptime DT: Real = 1.0 / 60.0
 comptime G = Vec3(0.0, -9.81, 0.0, 0.0)
@@ -209,21 +210,15 @@ def _mix(h: UInt64, v: UInt64) -> UInt64:
     return (h ^ v) * FNV_PRIME
 
 
-struct Lcg:
-    """A small generator seeded per cell, so a cell's scenery depends only on its coordinates."""
+def cell_rng(ix: Int, iz: Int) -> Pcg32:
+    """The generator of one cell (ludens-core's Pcg32), seeded from the cell's coordinates, so a cell's scenery depends
+    only on where it is."""
+    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)))
 
-    var s: UInt64
 
-    def __init__(out self, ix: Int, iz: Int):
-        self.s = _mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)) | 1
-
-    def unit(mut self) -> Float64:
-        """In [0, 1)."""
-        self.s = self.s * UInt64(6364136223846793005) + UInt64(1442695040888963407)
-        return Float64(Int((self.s >> 40) & UInt64(0xFFFFFF))) / 16777216.0
-
-    def span(mut self, lo: Float64, hi: Float64) -> Float64:
-        return lo + (hi - lo) * self.unit()
+def cell_span(mut r: Pcg32, lo: Float64, hi: Float64) -> Float64:
+    """Uniform in [lo, hi), from the generator's next 24-bit float."""
+    return lo + (hi - lo) * Float64(r.next_f32())
 
 
 @fieldwise_init
@@ -420,59 +415,59 @@ struct Frontier(Movable):
         var x0 = Float64(ix) * CELL
         var z0 = Float64(iz) * CELL
         var zone = zone_of(x0 + CELL * 0.5, z0 + CELL * 0.5)
-        var rng = Lcg(ix, iz)
+        var rng = cell_rng(ix, iz)
         var base = zone_color(zone)
         if zone == ZONE_HUB:
             # four pillars
             for _ in range(4):
-                var x = Real(rng.span(x0 + 4, x0 + CELL - 4))
-                var z = Real(rng.span(z0 + 4, z0 + CELL - 4))
+                var x = Real(cell_span(rng, x0 + 4, x0 + CELL - 4))
+                var z = Real(cell_span(rng, z0 + 4, z0 + CELL - 4))
                 if abs(x) < 6 and abs(z) < 6:
                     continue  # the player starts here
                 self._spec(SPEC_BOX, Vec3(x, 2.0, z, 0.0), Vec3(0.5, 2.0, 0.5, 0.0), 0, Vec3(0.95, 0.95, 1.0, 0.0), LAYER_BLOCKS)
         elif zone == ZONE_QUARRY:
             # rocks, and stacks of blocks to push over
             for _ in range(5):
-                var s = Real(rng.span(0.8, 2.2))
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), s * 0.7, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                var s = Real(cell_span(rng, 0.8, 2.2))
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), s * 0.7, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(s, s * 0.7, s * 0.9, 0.0), 0, Vec3(0.85, 0.82, 0.78, 0.0), LAYER_CONCRETE)
             for _ in range(2):
-                var x = Real(rng.span(x0 + 5, x0 + CELL - 5))
-                var z = Real(rng.span(z0 + 5, z0 + CELL - 5))
+                var x = Real(cell_span(rng, x0 + 5, x0 + CELL - 5))
+                var z = Real(cell_span(rng, z0 + 5, z0 + CELL - 5))
                 for level in range(3):
                     self._spec(SPEC_BOX, Vec3(x, 0.5 + Real(level), z, 0.0), Vec3(0.5, 0.5, 0.5, 0.0), 20.0, Vec3(1.0, 0.9, 0.8, 0.0), LAYER_PLANKS)
         elif zone == ZONE_CAMP:
             # posts, and balls that roll
             for _ in range(5):
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 1.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 1.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.15, 1.5, 0.15, 0.0), 0, Vec3(1.0, 1.0, 1.0, 0.0), LAYER_BARK)
             for _ in range(4):
-                self._spec(SPEC_SPHERE, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 0.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_SPHERE, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 10.0, Vec3(1.0, 0.55, 0.5, 0.0), LAYER_METAL)
         elif zone == ZONE_TOWN:
             # four buildings on a 2 by 2 grid, with streets between them
             for bx in range(2):
                 for bz in range(2):
-                    var hx = Real(rng.span(3.5, 5.5))
-                    var hz = Real(rng.span(3.5, 5.5))
-                    var hy = Real(rng.span(2.0, 7.0))
-                    var shade = Real(rng.span(0.7, 1.1))
+                    var hx = Real(cell_span(rng, 3.5, 5.5))
+                    var hz = Real(cell_span(rng, 3.5, 5.5))
+                    var hy = Real(cell_span(rng, 2.0, 7.0))
+                    var shade = Real(cell_span(rng, 0.7, 1.1))
                     var bpx = Real(x0 + 8.0 + 16.0 * Float64(bx))
                     var bpz = Real(z0 + 8.0 + 16.0 * Float64(bz))
                     var tint = Real(0.85) + Real(0.15) * shade / Real(1.1)
                     self._spec(SPEC_BOX, Vec3(bpx, hy, bpz, 0.0), Vec3(hx, hy, hz, 0.0), 0, Vec3(tint, tint, tint * Real(0.97), 0.0),
                                building_layer(bpx, bpz))
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(x0 + 16.0 + rng.span(-1.5, 1.5)), 0.4, Real(z0 + 16.0 + rng.span(-1.5, 1.5)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(x0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.4, Real(z0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.0),
                            Vec3(0.4, 0.4, 0.4, 0.0), 8.0, Vec3(1.0, 0.95, 0.9, 0.0), LAYER_PLANKS)
         else:
             # low platforms and a few crates
             for _ in range(4):
-                var hx = Real(rng.span(1.5, 3.0))
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 5, x0 + CELL - 5)), 0.25, Real(rng.span(z0 + 5, z0 + CELL - 5)), 0.0),
+                var hx = Real(cell_span(rng, 1.5, 3.0))
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 5, x0 + CELL - 5)), 0.25, Real(cell_span(rng, z0 + 5, z0 + CELL - 5)), 0.0),
                            Vec3(hx, 0.25, hx, 0.0), 0, Vec3(0.9, 0.88, 0.85, 0.0), LAYER_BLOCKS)
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 0.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 15.0, Vec3(1.0, 0.95, 0.85, 0.0), LAYER_PLANKS)
 
     def _build(mut self) raises:
