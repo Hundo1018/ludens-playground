@@ -154,26 +154,6 @@ comptime LAYER_METAL = 11  # rusty_metal_02
 comptime TEXTURE_LAYERS = 12
 
 
-def guard_ragdoll_spec() -> RagdollSpec:
-    """B4 / V5: the knocked-down guard, six bodies on CesiumMan's own joints (its slow walk, frame 0: pelvis 0.62 m,
-    neck 1.13 m; +x is its left), in the figure's frame with the ground at y 0. Body order: pelvis, torso, head, left
-    thigh, right thigh, left arm (app/rag_skin.mojo binds the skinned mesh in this order). The fitted layout from
-    gameplay.skin_link.fit_group_boxes sits further from the mesh than this one (ludens-engine#74), so it stays by hand."""
-    var s = RagdollSpec()
-    var pelvis = s.box(Vec3(0.0, 0.65, 0.0, 0.0), Vec3(0.11, 0.07, 0.08, 0.0), 12.0)
-    var torso = s.box(Vec3(0.01, 0.92, -0.02, 0.0), Vec3(0.13, 0.2, 0.08, 0.0), 20.0)
-    var head = s.sphere(Vec3(0.02, 1.22, -0.05, 0.0), 0.1, 5.0)
-    var lthigh = s.box(Vec3(0.087, 0.426, 0.03, 0.0), Vec3(0.05, 0.14, 0.05, 0.0), 7.0)
-    var rthigh = s.box(Vec3(-0.054, 0.439, 0.07, 0.0), Vec3(0.05, 0.14, 0.05, 0.0), 7.0)
-    var arm = s.box(Vec3(0.124, 0.898, -0.06, 0.0), Vec3(0.04, 0.13, 0.04, 0.0), 4.0)
-    s.ball(pelvis, torso, Vec3(0.0, 0.07, 0.0, 0.0), Vec3(-0.01, -0.2, 0.02, 0.0))
-    s.ball(torso, head, Vec3(0.01, 0.2, -0.03, 0.0), Vec3(0.0, -0.1, 0.0, 0.0))
-    s.ball(pelvis, lthigh, Vec3(0.066, -0.093, 0.025, 0.0), Vec3(-0.021, 0.13, -0.005, 0.0))
-    s.ball(pelvis, rthigh, Vec3(-0.069, -0.084, 0.038, 0.0), Vec3(-0.015, 0.127, -0.032, 0.0))
-    s.ball(torso, arm, Vec3(0.102, 0.097, -0.02, 0.0), Vec3(-0.012, 0.119, 0.02, 0.0))
-    return s^
-
-
 def tex(var d: DrawItem, layer: Int) -> DrawItem:
     """The item textured with `layer` (triplanar), its colour kept as the tint."""
     d.material = 2
@@ -308,7 +288,7 @@ struct Frontier(Movable):
     var flag_scene: ContactScene6[QuatBody6]
     var flag_mesh: Int  # the banner's dynamic mesh in the host's renderer (ludens-engine#73); -1: drawn as cell boxes
     var flag_rest: List[Vec3]
-    var rag_spec: RagdollSpec  # B4: the knocked-down figure (guard_ragdoll_spec)
+    var rag_spec: RagdollSpec  # B4: the knocked-down figure; the host sets it from the mesh (app/rag_fit.mojo, audit A2)
     var rag: EmbedRagdoll  # its bodies (pelvis first), joints, and each body's pose when added (V5: the skinned draw's reference)
     var rag_boxes: Bool  # V5: draw the figure as boxes; the host turns it off when it draws CesiumMan on the bodies
     var fracture_events: Int  # fracture events (bonds broken or fragments evicted) since the start (W7)
@@ -346,7 +326,7 @@ struct Frontier(Movable):
         self.flag_mesh = -1
         self.flag_scene = ContactScene6[QuatBody6]()
         self.flag_rest = List[Vec3]()
-        self.rag_spec = guard_ragdoll_spec()
+        self.rag_spec = RagdollSpec()
         self.rag = EmbedRagdoll()
         self.rag_boxes = True
         self.player = DynamicCharacter.spawn(
@@ -789,11 +769,13 @@ struct Frontier(Movable):
         self.flag_rest = fl.x.copy()
         self.flag = fl^
     def knock_down(mut self, pos: Vec3, push: Vec3, yaw: Real = 0.0) raises:
-        """B4 (RDR2's physics-based reactions): a figure of six bodies on ball joints (pelvis, torso, head, two thighs, the
-        left arm) stands at pos, turned by yaw about +Y, and is pushed along push; it falls under physics. V5: the bodies
-        are laid out on CesiumMan's own joints (its slow walk, frame 0: pelvis 0.62 m, neck 1.13 m; +x is its left), so
-        the skinned mesh drawn on them (app/rag_skin.mojo) sits on them. A new knock-down removes the previous one.
-        Built with ludens-core's EmbedRagdoll from guard_ragdoll_spec (audit B7, ludens-engine#74)."""
+        """B4 (RDR2's physics-based reactions): the figure in rag_spec (bodies on ball joints) stands at pos, turned by yaw
+        about +Y, and is pushed along push; it falls under physics. The spec is fitted to CesiumMan's mesh by the host
+        (app/rag_fit.mojo fitted_ragdoll_spec, audit A2), so the skinned mesh drawn on the bodies (app/rag_skin.mojo) sits
+        in them. A new knock-down removes the previous one. Raises if rag_spec has no bodies. Built with ludens-core's
+        EmbedRagdoll (audit B7, ludens-engine#74)."""
+        if self.rag_spec.bodies() == 0:
+            raise Error("knock_down: rag_spec has no bodies (set it with app/rag_fit.mojo fitted_ragdoll_spec)")
         self.rag.remove(self.world)
         self.rag = EmbedRagdoll.build(self.world, self.rag_spec, pos, yaw)
         self.world.apply_impulse(self.rag.bodies[1], push * Real(60.0) + Vec3(0.0, 10.0, 0.0, 0.0))
