@@ -2,4 +2,4 @@
 ludens-core ../ludens-core f7ef15f7889c6a572a887219587bcc2e9137f82e
 wgpu-mojo ../wgpu-mojo e8c0e5f4d533491ba5b52994faca71170a85407d
 miniaudio-mojo ../miniaudio-mojo/miniaudio-mojo a41e22425432
-ludens-engine ../ludens-engine 1865d4d788337525862e908e49e7c12d6d0d0592
+ludens-engine ../ludens-engine 23ead61f545e674806fe3a052ce67f4a17217544
