@@ -54,8 +54,14 @@ const GRAB = `(async () => {
   let bin = ''; for (let i = 0; i < d.length; i += 8192) bin += String.fromCharCode(...d.subarray(i, i + 8192));
   return { w, h: hgt, pitch, b64: btoa(bin) };
 })()`;
+// Readback waits: how long each GPU readback took to come back, printed so a CI log shows a slow or stuck one
+// (2026-12-08: in 4 of 40 runs the first capture, the first B3 job and the C2 readback never came back in time).
+const waits = [];
+const waited = (name, t0) => { const ms = Math.round(performance.now() - t0); waits.push(`${name} ${ms} ms`); console.log(`readback wait ${name}: ${ms} ms`); };
 async function grab(name) {
+  const t0 = performance.now();
   const r = await js(GRAB);
+  waited(`capture ${name}`, t0);
   if (!r) { problems.push(`${name}: capture never completed`); return null; }
   const bytes = Buffer.from(r.b64, 'base64'); const rgba = new Uint8Array(r.w * r.h * 4);
   for (let y = 0; y < r.h; y++) for (let xx = 0; xx < r.w; xx++) {
@@ -149,6 +155,7 @@ for (const [which, frame] of b3Cases) {
   const name = which === 1 ? 'CesiumMan' : 'Fox';
   const started = await js(`window.host.x.playground_host_b3_start(window.host.app, ${which}, ${frame})`);
   let err = -1;
+  const t0 = performance.now();
   if (started === 0) {
     for (let i = 0; i < 400; i++) {
       err = await js('window.host.x.playground_host_b3_result(window.host.app)');
@@ -156,6 +163,7 @@ for (const [which, frame] of b3Cases) {
       await sleep(25);
     }
   }
+  waited(`B3 ${name} ${frame}`, t0);
   console.log(`B3 ${name} frame ${frame}: max |GPU - CPU| = ${err} m`);
   need(started === 0 && err >= 0 && err < 1e-3, `B3: ${name} frame ${frame}, every vertex GPU against CPU below 1e-3 m (max ${err} m)`);
 }
@@ -190,11 +198,13 @@ need(aoDiffer === 0, `W10: the GPU AO grid equals the CPU bake cell for cell (${
 const texStarted = await js('window.host.x.playground_host_texture_start(window.host.app)');
 need(texStarted === 0, 'C2: the texture readback starts once the wall is on the renderer');
 let texErr = -1;
+const texT0 = performance.now();
 for (let i = 0; i < 400; i++) {
   texErr = await js('window.host.x.playground_host_texture_result(window.host.app)');
   if (texErr !== -1) break;
   await sleep(25);
 }
+waited('C2 texture', texT0);
 console.log(`wall texture readback: max channel difference from the converted levels = ${texErr}`);
 need(texErr === 0, `C2: the GPU's mip 0 and mip 4 of layer 1 equal the converted levels (max difference ${texErr})`);
 const pageError = await js('window.host.error');
@@ -242,5 +252,6 @@ const culled = await js('window.host.x.playground_host_crowd_culled(window.host.
 need(culled > 0, `crowd tiers: members outside the view are culled (${culled} counted)`);
 console.log(`crowd tiers: palette ${usedTiers} matrices for 2000 members; culled ${culled}`);
 await js('window.host.x.playground_host_crowd(window.host.app, 0)');
+console.log(`readback waits: ${waits.join(', ')}; empty submits (?kick) ${await js('window.host.x.playground_host_kicks(window.host.app)')}`);
 console.log(problems.length ? `host-check: FAIL\n  ${problems.join('\n  ')}` : 'host-check: PASS');
 done(problems.length ? 1 : 0);

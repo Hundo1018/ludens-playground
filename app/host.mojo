@@ -107,6 +107,8 @@ struct Host(Movable):
     var want_capture: Bool
     var offscreen: Bool
     var bench_draw: Bool  # step 7 timing: draw every frame into the offscreen target, no readback
+    var kick: Bool  # while a readback is pending, submit an empty command list each frame (playground_host_kick)
+    var kicks: Int32  # empty submits made so far
     var frame_ms: Float32
     var prot: List[Float64]  # the protagonist: drawn x, z, heading; player x, z; velocity heading (W3 check)
     var audio: Optional[Scene]  # W8: the audio scene (48 kHz), made by playground_host_audio_init
@@ -196,6 +198,8 @@ struct Host(Movable):
         self.capture_ptr = 0
         self.want_capture = False
         self.offscreen = False
+        self.kick = False
+        self.kicks = 0
         self.bench_draw = False
         self.frame_ms = 0
         self.prot = List[Float64]()
@@ -288,6 +292,8 @@ struct Host(Movable):
         self.capture_ptr = move.capture_ptr
         self.want_capture = move.want_capture
         self.offscreen = move.offscreen
+        self.kick = move.kick
+        self.kicks = move.kicks
         self.bench_draw = move.bench_draw
         self.frame_ms = move.frame_ms
         self.prot = move.prot^
@@ -826,6 +832,18 @@ struct Host(Movable):
             self.capture_req = self.capture.value().capture(self.boot.device(), target)
             self.want_capture = False
 
+    def _readback_pending(self) -> Bool:
+        return Bool(self.capture_req) or Bool(self.b3_job) or Bool(self.tex_job) or Bool(self.ao_job)
+
+    def _kick(mut self) raises:
+        """An offscreen frame submits nothing of its own. With `kick` on, it submits an empty command list while a
+        readback waits, so the browser keeps processing the queue (see scripts/host_check.mjs, readback waits)."""
+        if self.kick and self._readback_pending():
+            var enc = self.boot.device().create_command_encoder("kick")
+            var cmd = enc^.finish("kick_cmd")
+            self.boot.device().queue_submit(cmd)
+            self.kicks += 1
+
     def _finish_capture(mut self) raises:
         if self.capture_req and self.capture_req.value().ready():
             var req = self.capture_req.take()
@@ -922,6 +940,7 @@ struct Host(Movable):
                 self._finish_capture()
                 return 1
             self._capture(WGPUTextureFormat.RGBA8Unorm)
+            self._kick()
             self._finish_capture()
             return 1
         if not self.configured:
@@ -1093,6 +1112,18 @@ def playground_host_offscreen(app: UInt64, on: Int32) abi("C"):
 def playground_host_bench_draw(app: UInt64, on: Int32) abi("C"):
     """Step 7 timing: with offscreen, draw every frame into the target (no readback), so the frame time includes the draw."""
     _host(app)[].bench_draw = on != 0
+
+
+@export
+def playground_host_kick(app: UInt64, on: Int32) abi("C"):
+    """While a readback is pending, an offscreen frame submits an empty command list (Host._kick)."""
+    _host(app)[].kick = on != 0
+
+
+@export
+def playground_host_kicks(app: UInt64) abi("C") -> Int32:
+    """How many empty submits Host._kick made."""
+    return _host(app)[].kicks
 
 
 @export
