@@ -1,4 +1,4 @@
-# AGENT.md
+# AGENTS.md
 
 Instructions for an agent (or a person) working on ludens-playground, the sample games built on ludens-engine.
 `CLAUDE.md` only imports this file.
@@ -7,13 +7,19 @@ Instructions for an agent (or a person) working on ludens-playground, the sample
 
 1. `bash scripts/deps.sh`: exports the revs pinned in `deps.lock` into `build/deps/` (ludens-core, wgpu-mojo,
    miniaudio-mojo, ludens-engine), and copies the engine's skills into `.claude/skills/` (`ludens-find-feature`,
-   `ludens-new-game`, `ludens-check-game`; not committed here, they follow the pinned engine rev).
-2. Read `build/deps/ludens-engine/AGENT.md`: how a game uses the engine, features by need, what does not exist yet.
+   `ludens-new-game`, `ludens-check-game`, `ludens-skill-router`; not committed here, they follow the pinned engine rev).
+2. Read `build/deps/ludens-engine/AGENTS.md`: how a game uses the engine, features by need, what does not exist yet.
 3. Before writing a system, find it in `build/deps/ludens-engine/docs/FEATURES.md` (every engine and ludens-core
    module with one line) or `build/deps/ludens-engine/docs/features.json`. `docs/engine-audit.md` lists 10 pieces of this repo's code that
    re-implemented an engine API; do not add more.
+4. External game-development skills (genres, game feel, saves, AI, dialogue) are routed, not copied:
+   `scripts/skill_hook.py` runs the engine's `external_skills.py hook` as the prompt hook of Claude Code
+   (`.claude/settings.json`), Codex (`.codex/hooks.json`) and Gemini CLI (`.gemini/settings.json`), and as Cursor's
+   `sessionStart` hook (`.cursor/hooks.json`). An agent whose hook added no skill context (Cursor, Copilot, any
+   other) runs `python3 build/deps/ludens-engine/scripts/external_skills.py route "<the request in English words>"`
+   before designing a game system, then follows `.claude/skills/ludens-skill-router/SKILL.md`.
 
-The engine pinned before ludens-engine #207 has no AGENT.md, feature index or skills; `deps.sh` then says so. Search
+The engine pinned before ludens-engine #207 has no AGENTS.md, feature index or skills; `deps.sh` then says so. Search
 `build/deps/ludens-core/docs/STRUCTURE.md` and the module docstrings instead.
 
 ## Layout
