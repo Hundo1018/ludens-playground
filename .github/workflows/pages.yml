@@ -207,6 +207,8 @@ jobs:
         run: |
           HOST="$(pixi run --manifest-path engine/pixi.toml -e wasm python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')"
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/check_parity.sh "$HOST"
+      - name: "Engine loop (#126): arena and Frontier hashes through FrameLoop equal update; 144 Hz camera moves every frame (tests/loop_native.mojo)"
+        run: pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/loop_native.mojo
 
   deploy:
     name: deploy to GitHub Pages

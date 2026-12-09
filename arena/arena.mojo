@@ -490,7 +490,19 @@ struct Arena(Movable):
         self.cam = self.arm.update(self.world.scene, target, DT)
 
     def update(mut self, intent: Intent, frame_dt: Float64) raises:
-        """One frame: the camera, then as many fixed ticks as `frame_dt` buys."""
+        """One frame: the camera, then as many fixed ticks as `frame_dt` buys. The same calls the engine's loop makes
+        through `ArenaMode` (`begin_frame`, the world's `ticks_due`, `fixed_tick`, `end_frame`; ludens-engine #126)."""
+        if not self.begin_frame(intent):
+            return
+        var first = True
+        for _ in range(self.world.ticks_due(frame_dt)):
+            self.fixed_tick(intent, first and intent.jump)
+            first = False
+        self.end_frame()
+
+    def begin_frame(mut self, intent: Intent) raises -> Bool:
+        """The part of a frame that does not wait for a tick: the camera angles and the pause key. False = paused this
+        frame: no ticks run and the world's clock does not move; the camera is already updated."""
         self.yaw -= intent.look_dx * 0.006
         self.pitch = min(Real(1.2), max(Real(0.1), self.pitch + intent.look_dy * 0.004))
         if intent.pause and self.status() == STATUS_PLAYING:
@@ -499,10 +511,16 @@ struct Arena(Movable):
             else:
                 self.flow.stack.push(FLOW_PAUSE, 0)
         if self.flow.stack.ticks(TICK_ALL):
-            var first = True
-            for _ in range(self.world.ticks_due(frame_dt)):
-                self._tick(intent, first and intent.jump)
-                first = False
+            return True
+        self._camera()
+        return False
+
+    def fixed_tick(mut self, intent: Intent, jump: Bool) raises:
+        """One fixed tick; `jump` is the jump key for this tick (the first tick of a frame, or a latched press)."""
+        self._tick(intent, jump)
+
+    def end_frame(mut self) raises:
+        """After a frame's ticks: the camera follows the player."""
         self._camera()
 
     def _tick(mut self, intent: Intent, jump: Bool) raises:
