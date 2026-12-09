@@ -8,9 +8,9 @@ from app.town import town_mesh
 from app.crowd import floor_mesh
 
 comptime TOWN_POLYS = 320
-comptime TOWN_AREA_CM2 = 43890000
-comptime CROWD_POLYS = 141
-comptime CROWD_AREA_CM2 = 14972500
+comptime TOWN_AREA_CM2 = 42980000  # re-pinned 2026-12-08 for audit A4 (Pcg32 scenery); was 43890000
+comptime CROWD_POLYS = 138  # A4; was 141
+comptime CROWD_AREA_CM2 = 14955000  # A4; was 14972500
 
 
 def main() raises:

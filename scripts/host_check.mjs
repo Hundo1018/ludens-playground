@@ -159,18 +159,24 @@ for (const [which, frame] of b3Cases) {
   console.log(`B3 ${name} frame ${frame}: max |GPU - CPU| = ${err} m`);
   need(started === 0 && err >= 0 && err < 1e-3, `B3: ${name} frame ${frame}, every vertex GPU against CPU below 1e-3 m (max ${err} m)`);
 }
-// the characters animate with no input: the picture changes between frames 30, 60 and 90. One pair of frames can land on
-// poses that nearly coincide (the run cycle), so the check takes the largest of the three pairs.
-for (let i = 0; i < 600; i++) { if ((await js('window.host && window.host.frames')) >= 30) break; await sleep(100); }
-const idle30 = await grab('idle30');
-for (let i = 0; i < 600; i++) { if ((await js('window.host && window.host.frames')) >= 60) break; await sleep(100); }
-const idle60 = await grab('idle60');
-for (let i = 0; i < 600; i++) { if ((await js('window.host && window.host.frames')) >= 90) break; await sleep(100); }
-const idle90 = await grab('idle90');
-// The threshold was 500 px while a 1.5 m CesiumMan stood in the frame. W3 (the protagonist as a Fox at the player's
-// feet, plus the circling Fox) gives 385 px on the measured page. A still frame gives 0, so 200 px still means the
-// characters animate.
-if (idle30 && idle60 && idle90) { const n = Math.max(differ(idle30, idle60), differ(idle60, idle90), differ(idle30, idle90)); need(n > 200, `idle: the picture changes between frames 30, 60 and 90 (largest pair ${n} pixels), so the characters animate`); }
+// the characters animate with no input. The pose is checked on the joint matrices the skin pass reads
+// (playground_host_pose_hash): three frames, 30 frames apart, hold three different poses. The pixel count is not the
+// test: in CI the largest pair ranged 192 to 719 pixels (a pose near the run cycle's repeat, and how many frames the
+// 100 ms poll overshoots), and the old 200 px threshold failed twice on that spread. The picture must still change
+// (more than 0 pixels; a still frame gives 0), so the moving pose reaches the screen.
+const idleShot = async (n) => {
+  for (let i = 0; i < 600; i++) { if ((await js('window.host && window.host.frames')) >= n) break; await sleep(100); }
+  const pose = await js('window.host.x.playground_host_pose_hash(window.host.app)');
+  return { pose, img: await grab(`idle${n}`) };
+};
+const idle = [await idleShot(30), await idleShot(60), await idleShot(90)];
+const poses = idle.map((f) => f.pose);
+console.log(`idle: pose hashes ${poses.join(', ')}`);
+need(poses.every((p) => p !== 0) && new Set(poses).size === 3, `idle: three different poses at frames 30, 60 and 90 (${poses.join(', ')}), so the characters animate`);
+if (idle.every((f) => f.img)) {
+  const n = Math.max(differ(idle[0].img, idle[1].img), differ(idle[1].img, idle[2].img), differ(idle[0].img, idle[2].img));
+  need(n > 0, `idle: the picture changes between frames 30, 60 and 90 (largest pair ${n} pixels)`);
+}
 // W10: the hub floor's AO grid is traced on the GPU on the page (RtTracer.submit, no blocking poll) and equals the CPU
 // bake (ludens-engine's ao_bake) cell for cell
 let aoSource = 0;

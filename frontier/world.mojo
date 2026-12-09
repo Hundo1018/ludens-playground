@@ -34,6 +34,7 @@ from procedural.ik_pose import shortest_arc
 from embed.world import unpack_body
 from procedural.camera_math import CameraPose, Frustum
 from std.math import sqrt
+from scheduler.rng import Pcg32
 
 comptime DT: Real = 1.0 / 60.0
 comptime G = Vec3(0.0, -9.81, 0.0, 0.0)
@@ -153,26 +154,6 @@ comptime LAYER_METAL = 11  # rusty_metal_02
 comptime TEXTURE_LAYERS = 12
 
 
-def guard_ragdoll_spec() -> RagdollSpec:
-    """B4 / V5: the knocked-down guard, six bodies on CesiumMan's own joints (its slow walk, frame 0: pelvis 0.62 m,
-    neck 1.13 m; +x is its left), in the figure's frame with the ground at y 0. Body order: pelvis, torso, head, left
-    thigh, right thigh, left arm (app/rag_skin.mojo binds the skinned mesh in this order). The fitted layout from
-    gameplay.skin_link.fit_group_boxes sits further from the mesh than this one (ludens-engine#74), so it stays by hand."""
-    var s = RagdollSpec()
-    var pelvis = s.box(Vec3(0.0, 0.65, 0.0, 0.0), Vec3(0.11, 0.07, 0.08, 0.0), 12.0)
-    var torso = s.box(Vec3(0.01, 0.92, -0.02, 0.0), Vec3(0.13, 0.2, 0.08, 0.0), 20.0)
-    var head = s.sphere(Vec3(0.02, 1.22, -0.05, 0.0), 0.1, 5.0)
-    var lthigh = s.box(Vec3(0.087, 0.426, 0.03, 0.0), Vec3(0.05, 0.14, 0.05, 0.0), 7.0)
-    var rthigh = s.box(Vec3(-0.054, 0.439, 0.07, 0.0), Vec3(0.05, 0.14, 0.05, 0.0), 7.0)
-    var arm = s.box(Vec3(0.124, 0.898, -0.06, 0.0), Vec3(0.04, 0.13, 0.04, 0.0), 4.0)
-    s.ball(pelvis, torso, Vec3(0.0, 0.07, 0.0, 0.0), Vec3(-0.01, -0.2, 0.02, 0.0))
-    s.ball(torso, head, Vec3(0.01, 0.2, -0.03, 0.0), Vec3(0.0, -0.1, 0.0, 0.0))
-    s.ball(pelvis, lthigh, Vec3(0.066, -0.093, 0.025, 0.0), Vec3(-0.021, 0.13, -0.005, 0.0))
-    s.ball(pelvis, rthigh, Vec3(-0.069, -0.084, 0.038, 0.0), Vec3(-0.015, 0.127, -0.032, 0.0))
-    s.ball(torso, arm, Vec3(0.102, 0.097, -0.02, 0.0), Vec3(-0.012, 0.119, 0.02, 0.0))
-    return s^
-
-
 def tex(var d: DrawItem, layer: Int) -> DrawItem:
     """The item textured with `layer` (triplanar), its colour kept as the tint."""
     d.material = 2
@@ -209,21 +190,15 @@ def _mix(h: UInt64, v: UInt64) -> UInt64:
     return (h ^ v) * FNV_PRIME
 
 
-struct Lcg:
-    """A small generator seeded per cell, so a cell's scenery depends only on its coordinates."""
+def cell_rng(ix: Int, iz: Int) -> Pcg32:
+    """The generator of one cell (ludens-core's Pcg32), seeded from the cell's coordinates, so a cell's scenery depends
+    only on where it is."""
+    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)))
 
-    var s: UInt64
 
-    def __init__(out self, ix: Int, iz: Int):
-        self.s = _mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)) | 1
-
-    def unit(mut self) -> Float64:
-        """In [0, 1)."""
-        self.s = self.s * UInt64(6364136223846793005) + UInt64(1442695040888963407)
-        return Float64(Int((self.s >> 40) & UInt64(0xFFFFFF))) / 16777216.0
-
-    def span(mut self, lo: Float64, hi: Float64) -> Float64:
-        return lo + (hi - lo) * self.unit()
+def cell_span(mut r: Pcg32, lo: Float64, hi: Float64) -> Float64:
+    """Uniform in [lo, hi), from the generator's next 24-bit float."""
+    return lo + (hi - lo) * Float64(r.next_f32())
 
 
 @fieldwise_init
@@ -313,7 +288,7 @@ struct Frontier(Movable):
     var flag_scene: ContactScene6[QuatBody6]
     var flag_mesh: Int  # the banner's dynamic mesh in the host's renderer (ludens-engine#73); -1: drawn as cell boxes
     var flag_rest: List[Vec3]
-    var rag_spec: RagdollSpec  # B4: the knocked-down figure (guard_ragdoll_spec)
+    var rag_spec: RagdollSpec  # B4: the knocked-down figure; the host sets it from the mesh (app/rag_fit.mojo, audit A2)
     var rag: EmbedRagdoll  # its bodies (pelvis first), joints, and each body's pose when added (V5: the skinned draw's reference)
     var rag_boxes: Bool  # V5: draw the figure as boxes; the host turns it off when it draws CesiumMan on the bodies
     var fracture_events: Int  # fracture events (bonds broken or fragments evicted) since the start (W7)
@@ -351,7 +326,7 @@ struct Frontier(Movable):
         self.flag_mesh = -1
         self.flag_scene = ContactScene6[QuatBody6]()
         self.flag_rest = List[Vec3]()
-        self.rag_spec = guard_ragdoll_spec()
+        self.rag_spec = RagdollSpec()
         self.rag = EmbedRagdoll()
         self.rag_boxes = True
         self.player = DynamicCharacter.spawn(
@@ -420,59 +395,59 @@ struct Frontier(Movable):
         var x0 = Float64(ix) * CELL
         var z0 = Float64(iz) * CELL
         var zone = zone_of(x0 + CELL * 0.5, z0 + CELL * 0.5)
-        var rng = Lcg(ix, iz)
+        var rng = cell_rng(ix, iz)
         var base = zone_color(zone)
         if zone == ZONE_HUB:
             # four pillars
             for _ in range(4):
-                var x = Real(rng.span(x0 + 4, x0 + CELL - 4))
-                var z = Real(rng.span(z0 + 4, z0 + CELL - 4))
+                var x = Real(cell_span(rng, x0 + 4, x0 + CELL - 4))
+                var z = Real(cell_span(rng, z0 + 4, z0 + CELL - 4))
                 if abs(x) < 6 and abs(z) < 6:
                     continue  # the player starts here
                 self._spec(SPEC_BOX, Vec3(x, 2.0, z, 0.0), Vec3(0.5, 2.0, 0.5, 0.0), 0, Vec3(0.95, 0.95, 1.0, 0.0), LAYER_BLOCKS)
         elif zone == ZONE_QUARRY:
             # rocks, and stacks of blocks to push over
             for _ in range(5):
-                var s = Real(rng.span(0.8, 2.2))
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), s * 0.7, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                var s = Real(cell_span(rng, 0.8, 2.2))
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), s * 0.7, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(s, s * 0.7, s * 0.9, 0.0), 0, Vec3(0.85, 0.82, 0.78, 0.0), LAYER_CONCRETE)
             for _ in range(2):
-                var x = Real(rng.span(x0 + 5, x0 + CELL - 5))
-                var z = Real(rng.span(z0 + 5, z0 + CELL - 5))
+                var x = Real(cell_span(rng, x0 + 5, x0 + CELL - 5))
+                var z = Real(cell_span(rng, z0 + 5, z0 + CELL - 5))
                 for level in range(3):
                     self._spec(SPEC_BOX, Vec3(x, 0.5 + Real(level), z, 0.0), Vec3(0.5, 0.5, 0.5, 0.0), 20.0, Vec3(1.0, 0.9, 0.8, 0.0), LAYER_PLANKS)
         elif zone == ZONE_CAMP:
             # posts, and balls that roll
             for _ in range(5):
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 1.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 1.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.15, 1.5, 0.15, 0.0), 0, Vec3(1.0, 1.0, 1.0, 0.0), LAYER_BARK)
             for _ in range(4):
-                self._spec(SPEC_SPHERE, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 0.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_SPHERE, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 10.0, Vec3(1.0, 0.55, 0.5, 0.0), LAYER_METAL)
         elif zone == ZONE_TOWN:
             # four buildings on a 2 by 2 grid, with streets between them
             for bx in range(2):
                 for bz in range(2):
-                    var hx = Real(rng.span(3.5, 5.5))
-                    var hz = Real(rng.span(3.5, 5.5))
-                    var hy = Real(rng.span(2.0, 7.0))
-                    var shade = Real(rng.span(0.7, 1.1))
+                    var hx = Real(cell_span(rng, 3.5, 5.5))
+                    var hz = Real(cell_span(rng, 3.5, 5.5))
+                    var hy = Real(cell_span(rng, 2.0, 7.0))
+                    var shade = Real(cell_span(rng, 0.7, 1.1))
                     var bpx = Real(x0 + 8.0 + 16.0 * Float64(bx))
                     var bpz = Real(z0 + 8.0 + 16.0 * Float64(bz))
                     var tint = Real(0.85) + Real(0.15) * shade / Real(1.1)
                     self._spec(SPEC_BOX, Vec3(bpx, hy, bpz, 0.0), Vec3(hx, hy, hz, 0.0), 0, Vec3(tint, tint, tint * Real(0.97), 0.0),
                                building_layer(bpx, bpz))
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(x0 + 16.0 + rng.span(-1.5, 1.5)), 0.4, Real(z0 + 16.0 + rng.span(-1.5, 1.5)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(x0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.4, Real(z0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.0),
                            Vec3(0.4, 0.4, 0.4, 0.0), 8.0, Vec3(1.0, 0.95, 0.9, 0.0), LAYER_PLANKS)
         else:
             # low platforms and a few crates
             for _ in range(4):
-                var hx = Real(rng.span(1.5, 3.0))
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 5, x0 + CELL - 5)), 0.25, Real(rng.span(z0 + 5, z0 + CELL - 5)), 0.0),
+                var hx = Real(cell_span(rng, 1.5, 3.0))
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 5, x0 + CELL - 5)), 0.25, Real(cell_span(rng, z0 + 5, z0 + CELL - 5)), 0.0),
                            Vec3(hx, 0.25, hx, 0.0), 0, Vec3(0.9, 0.88, 0.85, 0.0), LAYER_BLOCKS)
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(rng.span(x0 + 4, x0 + CELL - 4)), 0.5, Real(rng.span(z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 15.0, Vec3(1.0, 0.95, 0.85, 0.0), LAYER_PLANKS)
 
     def _build(mut self) raises:
@@ -794,11 +769,13 @@ struct Frontier(Movable):
         self.flag_rest = fl.x.copy()
         self.flag = fl^
     def knock_down(mut self, pos: Vec3, push: Vec3, yaw: Real = 0.0) raises:
-        """B4 (RDR2's physics-based reactions): a figure of six bodies on ball joints (pelvis, torso, head, two thighs, the
-        left arm) stands at pos, turned by yaw about +Y, and is pushed along push; it falls under physics. V5: the bodies
-        are laid out on CesiumMan's own joints (its slow walk, frame 0: pelvis 0.62 m, neck 1.13 m; +x is its left), so
-        the skinned mesh drawn on them (app/rag_skin.mojo) sits on them. A new knock-down removes the previous one.
-        Built with ludens-core's EmbedRagdoll from guard_ragdoll_spec (audit B7, ludens-engine#74)."""
+        """B4 (RDR2's physics-based reactions): the figure in rag_spec (bodies on ball joints) stands at pos, turned by yaw
+        about +Y, and is pushed along push; it falls under physics. The spec is fitted to CesiumMan's mesh by the host
+        (app/rag_fit.mojo fitted_ragdoll_spec, audit A2), so the skinned mesh drawn on the bodies (app/rag_skin.mojo) sits
+        in them. A new knock-down removes the previous one. Raises if rag_spec has no bodies. Built with ludens-core's
+        EmbedRagdoll (audit B7, ludens-engine#74)."""
+        if self.rag_spec.bodies() == 0:
+            raise Error("knock_down: rag_spec has no bodies (set it with app/rag_fit.mojo fitted_ragdoll_spec)")
         self.rag.remove(self.world)
         self.rag = EmbedRagdoll.build(self.world, self.rag_spec, pos, yaw)
         self.world.apply_impulse(self.rag.bodies[1], push * Real(60.0) + Vec3(0.0, 10.0, 0.0, 0.0))
