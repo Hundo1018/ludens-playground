@@ -74,13 +74,16 @@ const STATS = ['room', 'phase', 'hp', 'kills', 'embers', 'rules_ticks', 'real_ti
   'point_lights', 'lights2d', 'draws', 'triangles', 'sounds', 'dropped', 'voices', 'audio_frames', 'track', 'events', 'clips'];
 const allStats = async () => { const o = {}; for (let i = 0; i < STATS.length; i++) o[STATS[i]] = await stat(i); return o; };
 
-for (let i = 0; i < 960; i++) {
+// a slow runner draws a frame in 15 to 25 s (SwiftShader) and loads 21 MB between frames: wait by the clock, and for
+// two frames, not six
+for (const end = Date.now() + Number(process.env.EMBER_LOAD_MS || 720000); Date.now() < end;) {
   if ((await js('window.host && window.host.error')) !== '' && (await js('window.host && window.host.error')) !== undefined) break;
-  if ((await js('window.host && window.host.frames')) > 5 && await js('window.host.font') && (await js('window.host.textures')) === 4 && (await js('window.host.tracks')) === 5) break;
+  if ((await js('window.host && window.host.frames')) >= 2 && await js('window.host.art') && await js('window.host.font') && (await js('window.host.textures')) === 4 &&
+      (await js('window.host.clips')) === 41 && await js('window.host.audioReady') && (await js('window.host.tracks')) === 5) break;
   await sleep(250);
 }
 console.log('frames', await js('window.host && window.host.frames'), 'error', await js('window.host && window.host.error'));
-need((await js('window.host && window.host.frames')) > 5, 'the page draws frames');
+need((await js('window.host && window.host.frames')) >= 2, 'the page draws frames');
 need((await js('window.host.error')) === '', 'no page error');
 need(await js('window.host.art'), 'the atlas (ember.latlas, sha256 checked) loads');
 need(await js('window.host.font'), 'the CJK font loads');

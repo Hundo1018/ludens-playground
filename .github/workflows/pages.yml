@@ -172,7 +172,7 @@ jobs:
         run: |
           NATIVE=$(pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/ember_native.mojo | tee /dev/stderr | sed -n 's/^native ember hash //p')
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/ember_check.mjs \
-            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/ember/index.html?offscreen" build/shots/ember 1500 "$NATIVE"
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/ember/index.html?offscreen" build/shots/ember 2400 "$NATIVE"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/page
