@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         query: ["offscreen"]
-        lavapipe: ["yes", "no"]
-        n: [16]
+        lavapipe: ["no"]
+        n: [20]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -50,5 +50,6 @@ jobs:
             echo "run $i $r: $(grep -E '^readback waits' run.log)"
             [ "$i" = 1 ] && grep -E '^WebGPU adapter' run.log
             grep -E '^\s+\[FAIL\]' run.log || true
+            if [ "$r" = FAIL ] || [ "$i" = 1 ]; then grep -E '^capture |starts with capture state' run.log; fi
           done
           echo "probe ${{ matrix.query }} lavapipe ${{ matrix.lavapipe }}: $fails of ${{ matrix.n }} runs failed"

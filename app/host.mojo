@@ -1121,6 +1121,17 @@ def playground_host_kick(app: UInt64, on: Int32) abi("C"):
 
 
 @export
+def playground_host_capture_state(app: UInt64) abi("C") -> Int32:
+    """1 while a capture's readback is in flight, 2 while a captured frame waits for release, 0 otherwise."""
+    var h = _host(app)
+    if h[].capture_req:
+        return 1
+    if h[].capture_ptr != 0:
+        return 2
+    return 0
+
+
+@export
 def playground_host_kicks(app: UInt64) abi("C") -> Int32:
     """How many empty submits Host._kick made."""
     return _host(app)[].kicks

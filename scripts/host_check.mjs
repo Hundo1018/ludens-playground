@@ -26,7 +26,7 @@ ws.addEventListener('message', (e) => {
   if (m.method === 'Runtime.exceptionThrown') { console.log('exception:', m.params.exceptionDetails.exception?.description); problems.push('page exception'); }
 });
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
+const js = async (expression) => { const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r?.exceptionDetails) console.log("page exception:", r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r?.result?.value; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await send('Runtime.enable');
 await send('Page.enable');
@@ -45,8 +45,11 @@ function png(w, h, rgba) {
 // Ask the host for one captured frame and return its pixels (RGBA) as base64 with the size.
 const GRAB = `(async () => {
   const h = window.host, x = h.x, app = h.app, c = document.querySelector('canvas');
+  const before = x.playground_host_capture_state(app), f0 = h.frames;
   x.playground_host_request_capture(app);
-  for (let i = 0; i < 900 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  let i = 0;
+  for (; i < 900 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  h.lastGrab = 'state before ' + before + ', ' + i + ' animation frames, ' + (h.frames - f0) + ' host frames';
   const p = x.playground_host_capture_ptr(app); if (p === 0n) return null;
   const pitch = x.playground_host_capture_pitch(app), w = c.width, hgt = c.height;
   const d = h.rt.bytes(p, pitch * hgt).slice();
@@ -62,6 +65,7 @@ async function grab(name) {
   const t0 = performance.now();
   const r = await js(GRAB);
   waited(`capture ${name}`, t0);
+  console.log(`capture ${name}: ${await js('window.host.lastGrab')}`);
   if (!r) { problems.push(`${name}: capture never completed`); return null; }
   const bytes = Buffer.from(r.b64, 'base64'); const rgba = new Uint8Array(r.w * r.h * 4);
   for (let y = 0; y < r.h; y++) for (let xx = 0; xx < r.w; xx++) {
@@ -154,6 +158,7 @@ await js('window.host.x.playground_host_netview(window.host.app, 0, 0, 0, 0)');
 const b3Cases = [[1, 0], [1, 8], [1, 16], [1, 24], [1, 32], [2, 0], [2, 11], [2, 22]];
 for (const [which, frame] of b3Cases) {
   const name = which === 1 ? 'CesiumMan' : 'Fox';
+  if (frame === 0) console.log(`B3 ${name} starts with capture state ${await js('window.host.x.playground_host_capture_state(window.host.app)')}`);
   const started = await js(`window.host.x.playground_host_b3_start(window.host.app, ${which}, ${frame})`);
   let err = -1;
   const t0 = performance.now();
@@ -199,6 +204,7 @@ need(aoDiffer === 0, `W10: the GPU AO grid equals the CPU bake cell for cell (${
 const texStarted = await js('window.host.x.playground_host_texture_start(window.host.app)');
 need(texStarted === 0, 'C2: the texture readback starts once the wall is on the renderer');
 let texErr = -1;
+console.log(`C2 starts with capture state ${await js('window.host.x.playground_host_capture_state(window.host.app)')}`);
 const texT0 = performance.now();
 for (let i = 0; i < 400; i++) {
   texErr = await js('window.host.x.playground_host_texture_result(window.host.app)');
