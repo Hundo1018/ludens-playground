@@ -12,7 +12,8 @@ moonlight for most of the story, the lamp's warm light while it is being tended,
 a warm low sun for dawn and the keeper and boat endings, and for the fog ending a grey ambient under a half-opaque
 grey overlay (the atlas's white frame, tinted)."""
 from lantern.lantern import Lantern
-from games2d.frame2d import Frame2D
+from game.scene2d import Scene2D
+from games2d.draw2d import begin, put
 from game.lights2d import Light2D
 from game.sprite_atlas import SpriteAtlas
 
@@ -109,7 +110,7 @@ struct LanternArt(Copyable, Movable):
             self.faces.append(atlas.frame_index("mira_face" + String(i)))
 
 
-def setup(mut f: Frame2D):
+def setup(mut f: Scene2D):
     f.ppu = 100.0
     f.snap = False
     f.half_height = BG_H * 0.5
@@ -120,16 +121,16 @@ def setup(mut f: Frame2D):
     f.lights.enabled = True
 
 
-def draw(g: Lantern, art: LanternArt, mut f: Frame2D):
-    f.begin()
+def draw(g: Lantern, art: LanternArt, mut f: Scene2D):
+    begin(f)
     var sec = section_at(g)
     var mood = mood_of(sec)
-    _ = f.put(0.0, 0.0, L_BG, art.bg)
+    _ = put(f, 0.0, 0.0, L_BG, art.bg)
     var face = face_of(sec)
     var mira_on = face > 0 and not (sec == "start" and g.speaker() != "mira")
     if mira_on:
         for fr in [art.skin, art.outline, art.faces[face - 1], art.hair]:
-            _ = f.put(MIRA_X, MIRA_Y, L_CHAR, fr, len(f.sprites))
+            _ = put(f, MIRA_X, MIRA_Y, L_CHAR, fr, len(f.sprites))
     if mood == MOOD_MOON:
         f.lights.set_ambient(0.92, 0.94, 1.05)
     elif mood == MOOD_LAMP:
@@ -143,7 +144,7 @@ def draw(g: Lantern, art: LanternArt, mut f: Frame2D):
         f.lights.lights.append(Light2D(5.5, -0.4, 9.0, 1.0, 0.55, 0.25, 0.9))
     else:
         f.lights.set_ambient(0.78, 0.8, 0.84)
-        var s = f.put(0.0, 0.0, L_FX, art.white)
+        var s = put(f, 0.0, 0.0, L_FX, art.white)
         f.sprites[s].scale_x = BG_W * 100.0 / 4.0
         f.sprites[s].scale_y = BG_H * 100.0 / 4.0
         f.sprites[s].r = 0.72

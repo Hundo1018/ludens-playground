@@ -1,65 +1,30 @@
-"""What a 2D game hands the sprite pass each frame: sprites, sort layers, 2D lights and the 2D camera.
-
-The four acceptance games (delve, hop, bastion, lantern; docs/skill-games.md) each fill one of these from their state
-in `<game>/art.mojo`, and `app/games_host.mojo` copies it into ludens-engine's `SpritePass`. The fields are the ones of
-the `Scene2D` the engine's GameMode hook will carry (ludens-engine #191, the 2D thread's next PR); when it lands, the
-games fill that instead and this file goes.
+"""Helpers the four acceptance games (delve, hop, bastion, lantern; docs/skill-games.md) share to fill ludens-engine's
+`Scene2D` (game/scene2d.mojo) in `GameMode.scene2d`: `begin`, `put`, a hash of what was drawn, a placeholder atlas for
+the native tests, and a deterministic direction for turrets.
 
 `frame_hash` folds every sprite and light into one number with integer arithmetic on quantised values (1/1024 world
 unit), so the native tests and the wasm64 module can compare what was drawn without a GPU."""
 from game.sprite_atlas import AtlasFrame, SpriteAtlas
-from game.sprites import DrawLayers, Sprite
-from game.lights2d import Lights2D
+from game.scene2d import Scene2D
+from game.sprites import Sprite
 from geometry.trig import cos as tcos, sin as tsin
 
 comptime TURN_STEPS = 64
 comptime TAU: Float64 = 6.283185307179586
 
 
-struct Frame2D(Movable):
-    var sprites: List[Sprite]
-    var layers: DrawLayers
-    var lights: Lights2D
-    var cam_x: Float64
-    var cam_y: Float64
-    var half_height: Float64  # world units from the camera centre to the top edge
-    var ppu: Float64  # atlas pixels per world unit
-    var snap: Bool
-    var next_id: Int
+def begin(mut s: Scene2D):
+    """Empties the sprites, meshes and lights; layers and camera stay. The art draws its lights again every frame."""
+    s.begin_frame()
+    s.lights.lights.clear()
 
-    def __init__(out self):
-        self.sprites = List[Sprite]()
-        self.layers = DrawLayers.standard()
-        self.lights = Lights2D()
-        self.cam_x = 0.0
-        self.cam_y = 0.0
-        self.half_height = 5.0
-        self.ppu = 32.0
-        self.snap = False
-        self.next_id = 0
 
-    def __init__(out self, *, deinit move: Self):
-        self.sprites = move.sprites^
-        self.layers = move.layers^
-        self.lights = move.lights^
-        self.cam_x = move.cam_x
-        self.cam_y = move.cam_y
-        self.half_height = move.half_height
-        self.ppu = move.ppu
-        self.snap = move.snap
-        self.next_id = move.next_id
-
-    def begin(mut self):
-        """Empties the sprites and lights; layers and camera stay."""
-        self.sprites.clear()
-        self.lights.lights.clear()
-        self.next_id = 0
-
-    def put(mut self, x: Float64, y: Float64, layer: Int, frame: Int, order: Int = 0) -> Int:
-        """A sprite of atlas 0 at (x, y); returns its index in `sprites` so the caller can set scale, tint or flip."""
-        self.sprites.append(Sprite(self.next_id, x, y, layer, 0, frame, order))
-        self.next_id += 1
-        return len(self.sprites) - 1
+def put(mut s: Scene2D, x: Float64, y: Float64, layer: Int, frame: Int, order: Int = 0) -> Int:
+    """A sprite of atlas 0 at (x, y), its id the order it was put in; returns its index in `sprites` so the caller can
+    set scale, tint or flip."""
+    var i = len(s.sprites)
+    s.sprites.append(Sprite(i, x, y, layer, 0, frame, order))
+    return i
 
 
 def _q(v: Float64) -> UInt64:
@@ -70,7 +35,7 @@ def _mix(h: UInt64, v: UInt64) -> UInt64:
     return (h ^ v) * UInt64(0x100000001B3)
 
 
-def frame_hash(f: Frame2D) -> UInt64:
+def frame_hash(f: Scene2D) -> UInt64:
     var h = UInt64(0xCBF29CE484222325)
     for s in f.sprites:
         h = _mix(h, UInt64(s.layer * 1000003 + s.frame * 31 + s.order))

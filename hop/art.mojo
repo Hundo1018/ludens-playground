@@ -9,7 +9,8 @@ whole number of tiles stretches its tiles evenly. The player shows the stand, th
 (by the game's tick count) and the jump frame, faces the way it last ran, and the camera follows it with the landing
 shake (game/camera_shake.mojo) added."""
 from hop.hop import Hop, GOAL_X
-from games2d.frame2d import Frame2D
+from game.scene2d import Scene2D
+from games2d.draw2d import begin, put
 from game.sprite_atlas import SpriteAtlas
 from game.sprites import DrawLayers
 from geometry.quat import Quat
@@ -71,7 +72,7 @@ struct HopArt(Copyable, Movable):
         self.facing_left = False
 
 
-def setup(mut f: Frame2D):
+def setup(mut f: Scene2D):
     f.ppu = 70.0
     f.snap = False
     f.half_height = 4.5
@@ -90,8 +91,8 @@ def _floor_div(a: Float64, b: Float64) -> Int:
     return q
 
 
-def draw(g: Hop, mut art: HopArt, mut f: Frame2D):
-    f.begin()
+def draw(g: Hop, mut art: HopArt, mut f: Scene2D):
+    begin(f)
     var c = g.mover.cc.position
     var pose = g.shake.apply(CameraPose(Vec3(c[0], c[1] + 1.2, 14.0, 0), Quat.identity(), 0.9, 1.78, 0.1, 200.0), 1.0)
     f.cam_x = Float64(pose.position[0])
@@ -104,10 +105,10 @@ def draw(g: Hop, mut art: HopArt, mut f: Frame2D):
     var y0 = _floor_div(sy - 6.0, tile)
     for j in range(5):
         for i in range(7):
-            _ = f.put(Float64(x0 + i) * tile + tile * 0.5, Float64(y0 + j) * tile + tile * 0.5, L_SKY, art.sky)
+            _ = put(f, Float64(x0 + i) * tile + tile * 0.5, Float64(y0 + j) * tile + tile * 0.5, L_SKY, art.sky)
     # clouds: a fixed row in the cloud layer's space
     for k in range(9):
-        var s = f.put(-4.0 + Float64(k) * 6.3, 3.2 + Float64((k * 5) % 3) * 0.7, L_CLOUD, art.clouds[k % 3])
+        var s = put(f, -4.0 + Float64(k) * 6.3, 3.2 + Float64((k * 5) % 3) * 0.7, L_CLOUD, art.clouds[k % 3])
         f.sprites[s].a = 0.95
     for pi in range(len(g.platforms)):
         var p = g.platforms[pi]
@@ -118,19 +119,19 @@ def draw(g: Hop, mut art: HopArt, mut f: Frame2D):
         for i in range(n):
             var x = Float64(p.x0) + tw * (Float64(i) + 0.5)
             var fr = art.left if i == 0 else (art.right if i == n - 1 else art.mid)
-            var s = f.put(x, top - 0.5, L_WORLD, fr, 1)
+            var s = put(f, x, top - 0.5, L_WORLD, fr, 1)
             f.sprites[s].scale_x = tw * 1.002  # no seam between stretched tiles
             var y = top - 1.5
             while y > COLUMN_FOOT - 0.5:
-                var s2 = f.put(x, y, L_WORLD, art.centre, 0)
+                var s2 = put(f, x, y, L_WORLD, art.centre, 0)
                 f.sprites[s2].scale_x = tw * 1.002
                 y -= 1.0
         # plants on the platform, two per platform, away from its edges
         for k in range(2):
             var dx = Float64(p.x0) + w * (0.3 + 0.4 * Float64(k)) + Float64(pi % 2) * 0.4
             var d = art.deco[(pi * 2 + k) % 4]
-            _ = f.put(dx, top + 0.5, L_DECO, d)
-    _ = f.put(Float64(GOAL_X), Float64(g.platforms[len(g.platforms) - 1].top) + 0.5, L_WORLD, art.flag[(g.ticks // 18) % 2], 2)
+            _ = put(f, dx, top + 0.5, L_DECO, d)
+    _ = put(f, Float64(GOAL_X), Float64(g.platforms[len(g.platforms) - 1].top) + 0.5, L_WORLD, art.flag[(g.ticks // 18) % 2], 2)
     var vx = Float64(g.mover.vel[0])
     if vx < -0.1:
         art.facing_left = True
@@ -142,5 +143,5 @@ def draw(g: Hop, mut art: HopArt, mut f: Frame2D):
     elif abs(vx) > 0.3:
         fr = art.walk[(g.ticks * 1000 // 60 // 60) % 11]
     var feet = Float64(c[1]) - FOOT_TO_CENTRE
-    var s = f.put(Float64(c[0]), feet + 92.0 / 70.0 * 0.5, L_WORLD, fr, 3)
+    var s = put(f, Float64(c[0]), feet + 92.0 / 70.0 * 0.5, L_WORLD, fr, 3)
     f.sprites[s].flip_x = art.facing_left

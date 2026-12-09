@@ -5,10 +5,11 @@ linear sampling.
 The field is grass in three variants with bushes and rocks on some free cells; the current path (it moves when a
 tower is placed) is dirt road, running on past the entry and the exit. A tower is a stone base with a turret, green
 for the archer, red for the cannon, turned toward the enemy it would shoot (the same "first" rule as the game, in
-one of 64 directions, games2d/frame2d.mojo `dir_angle`), with a muzzle flash for three ticks after a shot. Enemies are
+one of 64 directions, games2d/draw2d.mojo `dir_angle`), with a muzzle flash for three ticks after a shot. Enemies are
 soldiers facing where they walk; the build cursor is the tile frame. Grid row y is drawn at world y = -y."""
 from bastion.bastion import Bastion, GW, GH, ENTRY_X, ENTRY_Y, EXIT_X, EXIT_Y, ARCHER, tower_id, cell_pos
-from games2d.frame2d import Frame2D, dir_angle
+from game.scene2d import Scene2D
+from games2d.draw2d import begin, put, dir_angle
 from game.sprite_atlas import SpriteAtlas
 from game.sprites import BLEND_ADD
 from geometry.trig import cos as tcos, sin as tsin
@@ -58,7 +59,7 @@ struct BastionArt(Copyable, Movable):
         self.cursor = atlas.frame_index("cursor")
 
 
-def setup(mut f: Frame2D):
+def setup(mut f: Scene2D):
     f.ppu = 64.0
     f.snap = False
     f.half_height = Float64(GH) * 0.5 + 0.35
@@ -72,8 +73,8 @@ def _h(x: Int, y: Int, salt: Int) -> Int:
     return Int((h ^ (h >> 15)) & UInt64(0x7FFFFFFF))
 
 
-def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Frame2D) raises:
-    f.begin()
+def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Scene2D) raises:
+    begin(f)
     var on_path = List[Bool](length=GW * GH, fill=False)
     for p in g.path:
         var k = Int(p[2] + 0.5) * GW + Int(p[0] + 0.5)
@@ -86,15 +87,15 @@ def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Frame
                 road = on_path[y * GW + x]
             else:
                 road = (y == ENTRY_Y and x < ENTRY_X) or (y == EXIT_Y and x > EXIT_X)
-            _ = f.put(Float64(x), -Float64(y), L_GROUND, art.road if road else art.grass[_h(x, y, 1) % 3])
+            _ = put(f, Float64(x), -Float64(y), L_GROUND, art.road if road else art.grass[_h(x, y, 1) % 3])
             var inside = x >= 0 and x < GW and y >= 0 and y < GH
             if not road and (not inside or not g.blocked[y * GW + x]) and _h(x, y, 2) % 11 == 0:
-                _ = f.put(Float64(x), -Float64(y), L_GROUND, art.deco[_h(x, y, 3) % 4], 1)
+                _ = put(f, Float64(x), -Float64(y), L_GROUND, art.deco[_h(x, y, 3) % 4], 1)
     var exit = cell_pos(EXIT_Y * GW + EXIT_X)
     for tw in g.towers:
         var tx = Float64(tw.cell % GW)
         var ty = -Float64(tw.cell // GW)
-        _ = f.put(tx, ty, L_UNITS, art.base, 0)
+        _ = put(f, tx, ty, L_UNITS, art.base, 0)
         var id = tower_id(tw.kind)
         var reach = Real(g.towers_t.get_real(id, "range"))
         var best = -1
@@ -111,11 +112,11 @@ def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Frame
         if best >= 0:
             var e = g.enemies[best]
             ang = dir_angle(Float64(e.pos[0]) - tx, -Float64(e.pos[2]) - ty)
-        var t = f.put(tx, ty, L_UNITS, art.turret[0 if tw.kind == ARCHER else 1], 1)
+        var t = put(f, tx, ty, L_UNITS, art.turret[0 if tw.kind == ARCHER else 1], 1)
         f.sprites[t].angle = ang - HALF_PI  # the turret art points up (+y)
         var fired = tw.ready - g.towers_t.get_int(id, "cooldown")
         if tw.ready > 0 and g.tick_n - fired < 3:
-            var s = f.put(tx + 0.45 * Float64(tcos(ang)), ty + 0.45 * Float64(tsin(ang)), L_FX, art.flash)
+            var s = put(f, tx + 0.45 * Float64(tcos(ang)), ty + 0.45 * Float64(tsin(ang)), L_FX, art.flash)
             f.sprites[s].blend = BLEND_ADD
             f.sprites[s].angle = ang - HALF_PI
             f.sprites[s].scale_x = 0.6
@@ -123,9 +124,9 @@ def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Frame
     for e in g.enemies:
         if not e.alive:
             continue
-        var s = f.put(Float64(e.pos[0]), -Float64(e.pos[2]), L_UNITS, art.soldier[e.bounty % 4], 2)
+        var s = put(f, Float64(e.pos[0]), -Float64(e.pos[2]), L_UNITS, art.soldier[e.bounty % 4], 2)
         f.sprites[s].angle = dir_angle(Float64(e.vel[0]), -Float64(e.vel[2]))
-    var c = f.put(Float64(cursor_x), -Float64(cursor_y), L_UI, art.cursor)
+    var c = put(f, Float64(cursor_x), -Float64(cursor_y), L_UI, art.cursor)
     f.sprites[c].g = 1.0
     f.sprites[c].b = 0.4
 

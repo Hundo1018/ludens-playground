@@ -8,7 +8,7 @@ from hop.hop import Hop, TICK, GOAL_X
 from game.draw_item import DrawItem
 from game.intent import Intent
 from hop.art import HopArt, setup as art_setup, draw as art_draw
-from games2d.frame2d import Frame2D
+from game.scene2d import Scene2D
 from game.sprite_atlas import SpriteAtlas
 from game.mode import GameMode
 from geometry.quat import Quat
@@ -24,6 +24,7 @@ comptime TICK_S: Float64 = 1.0 / 60.0  # TICK in Float64: wall time is Float64, 
 
 struct HopMode(GameMode):
     var art: Optional[HopArt]  # bound by the page host once the atlas is loaded (bind_art)
+    var atlas: Optional[SpriteAtlas]  # the atlas bind_art got, for GameMode.sprite_atlases
     var frames: Int  # frames stepped, for display-only animation
     var game: Hop
     var acc: Float64
@@ -31,6 +32,7 @@ struct HopMode(GameMode):
 
     def __init__(out self) raises:
         self.art = None
+        self.atlas = None
         self.frames = 0
         self.game = Hop()
         self.acc = 0
@@ -42,6 +44,7 @@ struct HopMode(GameMode):
 
     def __init__(out self, *, deinit move: Self):
         self.art = move.art^
+        self.atlas = move.atlas^
         self.frames = move.frames
         self.game = move.game^
         self.acc = move.acc
@@ -97,15 +100,28 @@ struct HopMode(GameMode):
 
     def bind_art(mut self, atlas: SpriteAtlas) raises:
         """Look up the frames this game draws in its atlas (hop/art.mojo); fails if one is missing."""
+        self.atlas = atlas.copy()
         self.art = HopArt(atlas)
 
-    def setup2d(self, mut f: Frame2D):
+    def setup2d(self, mut f: Scene2D):
         art_setup(f)
 
-    def draw2d(mut self, mut f: Frame2D) raises:
+    def draw2d(mut self, mut f: Scene2D) raises:
         """The game as sprites and 2D lights (hop/art.mojo); nothing before bind_art."""
         if self.art:
             art_draw(self.game, self.art.value(), f)
+
+    def sprite_atlases(self) raises -> List[SpriteAtlas]:
+        """GameMode hook (ludens-engine #191): the atlas given to bind_art; none before it."""
+        var out = List[SpriteAtlas]()
+        if self.atlas:
+            out.append(self.atlas.value().copy())
+        return out^
+
+    def scene2d(mut self, mut s: Scene2D) raises:
+        """GameMode hook (ludens-engine #191): layers, lights and camera settings, then this frame's sprites."""
+        self.setup2d(s)
+        self.draw2d(s)
 
     def hash(self) -> UInt64:
         return self.game.hash()

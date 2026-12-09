@@ -23,7 +23,7 @@ Measured with engine 1865d4d, a warm skill cache (`LUDENS_SKILL_CACHE`), one new
 | Delve, turn-based roguelike | `delve/`, `tests/delve_native.mojo` | core `procedural.levelgen` (`bsp_rooms`, `Grid.reachable`), `scheduler.rng` (`SplitMix64`, `Pcg32`), `gameplay.inventory` (`LootTable`, `Inventory`), `gameplay.flow.Flags`, `gameplay.save` | sub-seed per floor and purpose, energy turn order, permadeath with a kept profile | core #174: no grid A* or field of view (BFS stand-in, monsters see by distance) |
 | Hop, side-scrolling platformer | `hop/`, `tests/hop_native.mojo` | core `gameplay.movement` (`Mover`: coyote, buffer, jump cut, double jump), `gameplay.combat.HitStop`; engine `game.camera_shake.CameraShake` | level, bot, landing feel thresholds | core #173 (no plane constraint: z reset each tick), #175 (wall jump), **#185** (new, below) |
 | Bastion, grid tower defense | `bastion/`, `tests/bastion_native.mojo` | engine `game.table` (tower and wave tables with schemas); core `scheduler.timers.TimerHeap`, `ai.steering.follow_path` | targeting "first", economy, placement rules | core #174: no grid path or occupancy (BFS stand-in; a tower that cuts the last path is refused) |
-| Lantern, visual novel | `lantern/`, `tests/lantern_native.mojo` | engine `game.dialogue_text.parse`, `game.dialogue_check.check_dialogue`; core `gameplay.dialogue`, `gameplay.flow.Flags`, `gameplay.save` | the script, read-line marks | engine #216 (typewriter, backlog, skip-read), **#304** (new, below) |
+| Lantern, visual novel | `lantern/`, `tests/lantern_native.mojo` | engine `game.dialogue_text.parse`, `game.dialogue_check.check_dialogue`; core `gameplay.dialogue`, `gameplay.flow.Flags`, `gameplay.save` | the script, read-line marks | engine #216 (typewriter, backlog, skip-read); #304 fixed by #308 |
 
 Each game also has a `GameMode` (`<game>/mode.mojo`) and a wasm export `playground_<game>_hash`.
 
@@ -32,7 +32,8 @@ Each game also has a `GameMode` (`<game>/mode.mojo`) and a wasm export `playgrou
 Each game is drawn as 2D sprites through ludens-engine's `SpritePass` on its own page (`page/games/`, host
 `app/games_host.mojo`, built by `scripts/build_games.sh`, part of the site as `games/`). The art is CC0, from
 `assets/manifest.toml`, packed by `scripts/game_art.py` into one `.latlas` per game; `<game>/art.mojo` turns the game state
-into sprites and 2D lights (`games2d/frame2d.mojo`, the same fields as the engine's coming `Scene2D`, ludens-engine #307).
+into sprites and 2D lights in the engine's `Scene2D` through the `GameMode` hooks `sprite_atlases` and `scene2d`
+(ludens-engine #307); `games2d/draw2d.mojo` holds the helpers the four share.
 
 | Game | Style | Source (CC0) | Atlas | What the code adds |
 |---|---|---|---|---|
@@ -65,7 +66,7 @@ wasm64, besides the arena and Frontier lines.
 | Finding | Where | Done |
 |---|---|---|
 | A capsule rising while it pushes into a wall stops rising: 1.55 m against 2.22 m for the same jump | ludens-core #185 | Hop works around it (`WALL_STALL`); gap row added to the index |
-| `check_dialogue` reports two choices with complementary conditions (`>= 2`, `< 2`) as a stuck node | ludens-engine #304 | Lantern's test expects that one report; gap row added |
+| `check_dialogue` reports two choices with complementary conditions (`>= 2`, `< 2`) as a stuck node | ludens-engine #304 | fixed in #308; Lantern's test now expects no issue, the gap row became a `maps` row |
 | The index sent tile-grid A*, flow fields and connectivity to `nav.path` `GridAStar` / `FlowField`, which need a NavMesh | ludens-engine #303 | rows now point at `procedural.levelgen Grid` and gap core #174 |
 | The index said Ludens reads no Ink or Yarn; `scripts/dialogue_import.py` converts both (and Twee) | ludens-engine #303 | rows now name `game.dialogue_text`, `game.dialogue_check` and the importer |
 | `Intent` has the jump press but not its release, so `HopMode` holds a jump for 12 ticks; a short hop needs `step_input` | this repo | noted in `hop/mode.mojo` |

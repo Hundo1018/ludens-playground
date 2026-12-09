@@ -1,5 +1,5 @@
 """What the four acceptance games draw (delve/art.mojo, hop/art.mojo, bastion/art.mojo, lantern/art.mojo). Native only,
-no GPU: the art is bound to an atlas of placeholder frames with the real frame names (games2d/frame2d.mojo
+no GPU: the art is bound to an atlas of placeholder frames with the real frame names (games2d/draw2d.mojo
 `test_atlas`), so a renamed or missing frame fails here, and the sprites and lights are checked as data.
 
     pixi run --manifest-path build/deps/ludens-engine/pixi.toml -e wasm bash scripts/test_native.sh tests/games_art_native.mojo
@@ -10,7 +10,8 @@ from delve.mode import DelveMode
 from hop.hop import Hop
 from bastion.bastion import Bastion
 from lantern.lantern import Lantern
-from games2d.frame2d import Frame2D, frame_hash, test_atlas, dir_angle, TAU
+from game.scene2d import Scene2D
+from games2d.draw2d import frame_hash, test_atlas, dir_angle, TAU
 from game.intent import Intent
 import delve.art as delve_art
 import hop.art as hop_art
@@ -34,7 +35,7 @@ struct Check:
             print("FAIL", label)
 
 
-def count_frame(f: Frame2D, frame: Int) -> Int:
+def count_frame(f: Scene2D, frame: Int) -> Int:
     var n = 0
     for s in f.sprites:
         if s.frame == frame:
@@ -71,7 +72,7 @@ def main() raises:
         var s = d.bot_step()
         d.act(s[0], s[1])
     var da = delve_art.DelveArt(test_atlas(delve_art.art_names()))
-    var f = Frame2D()
+    var f = Scene2D()
     delve_art.setup(f)
     delve_art.draw(d, da, 0, f)
     var floors = 0
@@ -100,7 +101,7 @@ def main() raises:
     # hop: platforms as tiles, the player walks, faces where it ran, jumps
     var h = Hop()
     var ha = hop_art.HopArt(test_atlas(hop_art.art_names()))
-    var fh = Frame2D()
+    var fh = Scene2D()
     hop_art.setup(fh)
     var walked = False
     var jumped = False
@@ -127,7 +128,7 @@ def main() raises:
     # bastion: road on the path, a base and a turret per tower, turrets turn to their target
     var bs = Bastion()
     var ba = bastion_art.BastionArt(test_atlas(bastion_art.art_names()))
-    var fb = Frame2D()
+    var fb = Scene2D()
     bastion_art.setup(fb)
     var flashes = 0
     var ticks = 0
@@ -156,7 +157,7 @@ def main() raises:
 
     # lantern: Mira's four layers at one point, her face per section, light per mood, fog overlay only in fog
     var la = lantern_art.LanternArt(test_atlas(lantern_art.art_names()))
-    var fl = Frame2D()
+    var fl = Scene2D()
     lantern_art.setup(fl)
     var g = Lantern()
     g.choose(0)  # the narrator's line
@@ -174,13 +175,18 @@ def main() raises:
 
     # the modes draw nothing before their atlas is bound, then the same as the art functions
     var m = DelveMode()
-    var fm = Frame2D()
+    var fm = Scene2D()
     m.setup2d(fm)
     m.draw2d(fm)
     c.ok(len(fm.sprites) == 0, "mode: nothing before bind_art")
+    c.ok(len(m.sprite_atlases()) == 0, "mode: no atlas for the engine before bind_art")
     m.bind_art(test_atlas(delve_art.art_names()))
     m.draw2d(fm)
     c.ok(len(fm.sprites) > 100, "mode: sprites after bind_art")
+    c.ok(len(m.sprite_atlases()) == 1, "mode: GameMode.sprite_atlases hands the bound atlas to the engine")
+    var hook = Scene2D()
+    m.scene2d(hook)
+    c.ok(frame_hash(hook) == frame_hash(fm), "mode: GameMode.scene2d draws what setup2d + draw2d draw")
 
     print("games art:", c.passed, "passed,", c.failed, "failed")
     if c.failed:

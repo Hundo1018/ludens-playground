@@ -4,9 +4,9 @@ through ludens-engine's `SpritePass` alone (no 3D passes), with the game's own H
     games_init(selector, game, width, height)   game 0 delve, 1 hop, 2 bastion, 3 lantern
     games_load_atlas(app, bytes)                the game's .latlas (scripts/game_art.py); the game binds its frames
     games_load_font(app, bytes)                 optional: the engine's CJK SDF font for the HUD
-    games_frame(app, dt)                        input -> Intent -> GameMode.step, then draw2d -> SpritePass, HUD
+    games_frame(app, dt)                        input -> Intent -> GameMode.step, then GameMode.scene2d -> SpritePass, HUD
 
-Each game fills a `Frame2D` (games2d/frame2d.mojo) in its `draw2d`; this host copies it into the pass every frame.
+Each game fills ludens-engine's `Scene2D` in `GameMode.scene2d`; this host hands it to the pass with `take_scene2d`.
 That is the job the engine's 2D GameMode hook (ludens-engine #191) will take over. Keys (GLFW codes from the page):
 arrows or WASD move, Space jumps, waits a turn or picks a line, R starts over, B switches the tower type in bastion.
 Build: scripts/build_games.sh; check: scripts/games_check.mjs."""
@@ -14,7 +14,8 @@ from delve.mode import DelveMode
 from hop.mode import HopMode
 from bastion.mode import BastionMode
 from lantern.mode import LanternMode
-from games2d.frame2d import Frame2D, frame_hash
+from game.scene2d import Scene2D
+from games2d.draw2d import frame_hash
 from game.camera_view import View
 from game.intent import Intent
 from game.mode import GameMode
@@ -84,7 +85,10 @@ struct Host(Movable):
     var hop: Optional[HopMode]
     var bastion: Optional[BastionMode]
     var lantern: Optional[LanternMode]
-    var view2d: Frame2D
+    var view2d: Scene2D  # what GameMode.scene2d fills; handed to the sprite pass with take_scene2d
+    var last_hash: UInt64  # frame_hash, sprite and light counts of the last scene handed over (before the swap)
+    var last_sprites: Int
+    var last_lights: Int
     var atlas: Optional[SpriteAtlas]  # parsed, waiting for the renderer
     var atlas_nearest: Bool
     var input: InputState
@@ -115,19 +119,18 @@ struct Host(Movable):
         self.hop = None
         self.bastion = None
         self.lantern = None
-        self.view2d = Frame2D()
+        self.view2d = Scene2D()
+        self.last_hash = 0
+        self.last_sprites = 0
+        self.last_lights = 0
         if game == GAME_DELVE:
             self.delve = DelveMode()
-            self.delve.value().setup2d(self.view2d)
         elif game == GAME_HOP:
             self.hop = HopMode()
-            self.hop.value().setup2d(self.view2d)
         elif game == GAME_BASTION:
             self.bastion = BastionMode()
-            self.bastion.value().setup2d(self.view2d)
         elif game == GAME_LANTERN:
             self.lantern = LanternMode()
-            self.lantern.value().setup2d(self.view2d)
         else:
             raise Error("games: no game " + String(game))
         self.atlas = None
@@ -161,6 +164,9 @@ struct Host(Movable):
         self.bastion = move.bastion^
         self.lantern = move.lantern^
         self.view2d = move.view2d^
+        self.last_hash = move.last_hash
+        self.last_sprites = move.last_sprites
+        self.last_lights = move.last_lights
         self.atlas = move.atlas^
         self.atlas_nearest = move.atlas_nearest
         self.input = move.input^
@@ -203,14 +209,19 @@ struct Host(Movable):
             self.lantern.value().step(intent, dt)
 
     def draw2d(mut self) raises:
+        """GameMode.scene2d of the running game into `view2d` (ludens-engine game/scene2d.mojo)."""
+        self.view2d.begin_frame()
         if self.delve:
-            self.delve.value().draw2d(self.view2d)
+            self.delve.value().scene2d(self.view2d)
         elif self.hop:
-            self.hop.value().draw2d(self.view2d)
+            self.hop.value().scene2d(self.view2d)
         elif self.bastion:
-            self.bastion.value().draw2d(self.view2d)
+            self.bastion.value().scene2d(self.view2d)
         else:
-            self.lantern.value().draw2d(self.view2d)
+            self.lantern.value().scene2d(self.view2d)
+        self.last_hash = frame_hash(self.view2d)
+        self.last_sprites = len(self.view2d.sprites)
+        self.last_lights = len(self.view2d.lights.lights)
 
     def hud_list(self) raises -> DrawList:
         if not self.hud_on:
@@ -271,14 +282,7 @@ struct Host(Movable):
             return
         self.draw2d()
         ref r = self.renderer.value()
-        r.passes.sprites = self.view2d.sprites.copy()
-        r.passes.layers = self.view2d.layers.copy()
-        r.passes.lights = self.view2d.lights.copy()
-        r.passes.cam_x = self.view2d.cam_x
-        r.passes.cam_y = self.view2d.cam_y
-        r.passes.half_height = self.view2d.half_height
-        r.passes.ppu = self.view2d.ppu
-        r.passes.snap = self.view2d.snap
+        r.passes.take_scene2d(self.view2d)
         r.begin(view)
         self.hud.value().set(self.hud_list(), Float32(self.width), Float32(self.height))
         r.draw(self.boot.device(), target, self.width, self.height, self.hud.value())
@@ -432,8 +436,8 @@ def games_hash(app: UInt64) abi("C") -> UInt64:
 
 @export
 def games_frame_hash(app: UInt64) abi("C") -> UInt64:
-    """games2d/frame2d.mojo `frame_hash` of what was handed to the sprite pass in the last drawn frame."""
-    return frame_hash(_host(app)[].view2d)
+    """games2d/draw2d.mojo `frame_hash` of what was handed to the sprite pass in the last drawn frame."""
+    return _host(app)[].last_hash
 
 
 @export
@@ -441,9 +445,9 @@ def games_stat(app: UInt64, which: Int32) abi("C") -> Int64:
     """0 sprites in the last frame, 1 2D lights, 2 draw calls, 3 atlas width, 4 atlas height, 5 atlas frames."""
     var h = _host(app)
     if which == 0:
-        return Int64(len(h[].view2d.sprites))
+        return Int64(h[].last_sprites)
     if which == 1:
-        return Int64(len(h[].view2d.lights.lights))
+        return Int64(h[].last_lights)
     if which == 2:
         return Int64(h[].renderer.value().counts.draws) if h[].renderer else -1
     if which >= 3 and which <= 5 and h[].atlas:
