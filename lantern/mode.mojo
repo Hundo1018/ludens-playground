@@ -1,0 +1,85 @@
+"""Lantern as a `GameMode`: the visual novel in lantern/lantern.mojo on the engine's game seam, all HUD.
+
+Up and down move the highlight over the open choices, Space picks it, R starts over. The line is drawn whole: the
+typewriter reveal, backlog and skip-read of the visual-novel skill wait for ludens-engine #216. The scene is one dim
+floor; character and background images wait for #191."""
+from lantern.lantern import Lantern
+from game.draw_item import DrawItem
+from game.intent import Intent
+from game.mode import GameMode
+from geometry.quat import Quat
+from geometry.vec import Real, Vec3
+from procedural.camera_math import CameraPose
+from ui.draw import Color, DrawList
+from ui.geom import Rect
+
+
+struct LanternMode(GameMode):
+    var game: Lantern
+    var pick: Int
+    var held: Bool
+
+    def __init__(out self) raises:
+        self.game = Lantern()
+        self.pick = 0
+        self.held = False
+
+    @staticmethod
+    def create() raises -> Self:
+        return Self()
+
+    def __init__(out self, *, deinit move: Self):
+        self.game = move.game^
+        self.pick = move.pick
+        self.held = move.held
+
+    def step(mut self, intent: Intent, frame_dt: Float64) raises:
+        if intent.restart:
+            self.game = Lantern()
+            self.pick = 0
+            return
+        if self.game.st.done:
+            return
+        var n = len(self.game.options())
+        var f = Float64(intent.forward)
+        var moving = abs(f) >= 0.5
+        if moving and not self.held:
+            self.pick = (self.pick + (n - 1 if f > 0 else 1)) % n
+        self.held = moving
+        if intent.jump:
+            self.game.choose(self.pick)
+            self.pick = 0
+
+    def scene(mut self) raises -> List[DrawItem]:
+        var out = List[DrawItem]()
+        out.append(DrawItem(0, Vec3(0, -0.5, 0, 0), 0, 0, 0, 1, Vec3(10, 0.5, 10, 0), Vec3(0.1, 0.1, 0.15, 0)))
+        return out^
+
+    def camera(self) -> CameraPose:
+        return CameraPose(Vec3(0, 2, 8, 0), Quat.identity(), 1.0, 1.78, 0.1, 100.0)
+
+    def cues(mut self) -> List[Int]:
+        return List[Int]()
+
+    def sounds(self, rate: Int) -> List[List[Float32]]:
+        return List[List[Float32]]()
+
+    def hud(self, width: Float32, height: Float32, frame_ms: Float32) raises -> DrawList:
+        var dl = DrawList()
+        var white = Color(1.0, 1.0, 1.0, 1.0)
+        var box = Rect(24, height - 200, width - 48, 176)
+        dl.fill(box, Color(0.05, 0.06, 0.1, 0.92))
+        if self.game.st.done:
+            dl.text(Rect(40, height - 184, width - 80, 24), String("The end (") + self.game.ending() + "). R starts over.", white, 20)
+            return dl^
+        dl.text(Rect(40, height - 184, width - 80, 24), self.game.speaker(), Color(1.0, 0.85, 0.4, 1.0), 18)
+        dl.text(Rect(40, height - 156, width - 80, 48), self.game.line(), white, 20)
+        var o = self.game.options()
+        for i in range(len(o)):
+            var t = self.game.script.text_of(self.game.script.graph.choices[o[i]].text)
+            var col = Color(0.5, 0.9, 1.0, 1.0) if i == self.pick else Color(0.8, 0.8, 0.8, 1.0)
+            dl.text(Rect(56, height - 100 + Float32(i) * 26, width - 112, 24), String("> ") + t, col, 18)
+        return dl^
+
+    def hash(self) -> UInt64:
+        return self.game.hash()

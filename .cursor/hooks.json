@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      { "command": "python3 scripts/skill_hook.py --session-start", "timeout": 20 }
+    ]
+  }
+}
