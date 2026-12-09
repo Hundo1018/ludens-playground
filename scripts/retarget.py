@@ -74,7 +74,7 @@ def unit(v):
 
 def shortest_arc(u, v):
     """The rotation R with R·u = v (unit vectors), by Rodrigues; a 180° turn picks a perpendicular axis."""
-    d = max(-1.0, min(1.0, sum(a * b for a, b in zip(u, v))))
+    d = max(-1.0, min(1.0, sum(a * b for a, b in zip(u, v, strict=False))))
     if d > 1 - 1e-12:
         return [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     if d < -1 + 1e-12:
@@ -318,12 +318,12 @@ def loop_window(asf, frames, period_range=(100, 160), start_range=(0, 60), by_ra
                 continue
             if by_ratio:
                 seq = list(range(a, b, STEP))
-                per = sorted(sum(math.dist(pa, pb) for pa, pb in zip(get(seq[k]), get(seq[k + 1]))) for k in range(len(seq) - 1))
+                per = sorted(sum(math.dist(pa, pb) for pa, pb in zip(get(seq[k]), get(seq[k + 1]), strict=False)) for k in range(len(seq) - 1))
                 med = per[len(per) // 2]
-                jump = sum(math.dist(pa, pb) for pa, pb in zip(get(seq[-1]), get(a)))
+                jump = sum(math.dist(pa, pb) for pa, pb in zip(get(seq[-1]), get(a), strict=False))
                 d = jump / med if med > 0 else float("inf")
             else:
-                d = sum(math.dist(pa, pb) for pa, pb in zip(get(a), get(b)))
+                d = sum(math.dist(pa, pb) for pa, pb in zip(get(a), get(b), strict=False))
             if best is None or d < best[0]:
                 best = (d, a, b)
     return best[1], best[2]
@@ -438,7 +438,7 @@ def check(out_path, glb, asf_path, amc_path, kind=101, period_range=(100, 160), 
             td = unit([world[c][r][3] - world[j][r][3] for r in range(3)])
             sbone = asf["bones"][DIR_OF[j]]
             sd = unit(rot3_vec(W[DIR_OF[j]], sbone["dir"]))
-            ang = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(td, sd)))))
+            ang = math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(td, sd, strict=False)))))
             per[j] = math.degrees(ang)
             worst = max(worst, ang)
         worst_all = max(worst_all, worst)
@@ -483,10 +483,10 @@ def check(out_path, glb, asf_path, amc_path, kind=101, period_range=(100, 160), 
         return [[w[j][0][3] - x0, w[j][1][3], w[j][2][3] - z0] for j in range(J)]
     disp = []
     for i in range(1, n_frames):
-        disp.append(sum(math.dist(p, q) for p, q in zip(joints(worlds[i - 1]), joints(worlds[i]))))
+        disp.append(sum(math.dist(p, q) for p, q in zip(joints(worlds[i - 1]), joints(worlds[i]), strict=False)))
     disp.sort()
     med_disp = disp[len(disp) // 2]
-    seam = sum(math.dist(p, q) for p, q in zip(joints(worlds[-1]), joints(worlds[0])))
+    seam = sum(math.dist(p, q) for p, q in zip(joints(worlds[-1]), joints(worlds[0]), strict=False))
     print(f"loop seam: total joint jump {seam:.4f} m vs median per-frame total {med_disp:.4f} m (bound 2x)")
     if not db:  # the seam guards looped playback only; a database-only clip never wraps
         fails.append(("seam", seam <= 2 * med_disp))

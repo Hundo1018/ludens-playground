@@ -172,7 +172,7 @@ def capture(chrome: str, base: str, view: str, query: str, pre: str, out_dir: pa
     if pre:
         env["PRE_JS"] = pre
     proc = subprocess.run(["node", "scripts/capture_scene.mjs", chrome, f"{base}?{query}", str(normal), "300"],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True, env=env, check=False)
     print(proc.stdout.strip() or proc.stderr.strip())
     layers = -1
     for line in proc.stdout.splitlines():

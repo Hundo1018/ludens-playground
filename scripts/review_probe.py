@@ -18,7 +18,7 @@ def main() -> int:
     out = pathlib.Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(["node", str(here / "review_probe.mjs"), sys.argv[1], sys.argv[2], str(out)],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, check=False)
     print(proc.stdout.rstrip() or proc.stderr.rstrip())
     return proc.returncode
 
