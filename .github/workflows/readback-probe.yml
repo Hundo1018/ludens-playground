@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         query: ["offscreen"]
-        lavapipe: ["no"]
-        n: [20]
-        shard: [1, 2]
+                n: [14]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -53,4 +52,4 @@ jobs:
             grep -E '^\s+\[FAIL\]' run.log || true
             if [ "$r" = FAIL ] || [ "$i" = 1 ]; then grep -E '^capture |starts with capture state|^chrome: |^log: |^console: ' run.log | head -120; fi
           done
-          echo "probe ${{ matrix.query }} lavapipe ${{ matrix.lavapipe }}: $fails of ${{ matrix.n }} runs failed"
+          echo "probe ${{ matrix.query }} shard ${{ matrix.shard }}: $fails of ${{ matrix.n }} runs failed"
