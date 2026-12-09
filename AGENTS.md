@@ -28,6 +28,7 @@ The engine pinned before ludens-engine #207 has no AGENTS.md, feature index or s
 |---|---|
 | `frontier/` | Ludens Frontier, the streamed world (`frontier/mode.mojo` is its `GameMode`) |
 | `arena/` | the arena sample game (`arena/arena_mode.mojo`, a `GameMode` wrapper that adds no behaviour) |
+| `delve/`, `hop/`, `bastion/`, `lantern/` | four small games built through the external-skill router (roguelike, platformer, tower defense, visual novel); `docs/skill-games.md` |
 | `showcase/`, `app/showcase_host.mojo`, `page/showcase/` | the visual showcase page |
 | `app/` | wasm entry points and page hosts: `app/main.mojo` decides the `playground_*` exports |
 | `page/` | the Frontier page (JavaScript) |
@@ -54,6 +55,7 @@ Builds and browser checks longer than 10 minutes go to CI: push the branch and r
 - `docs/PLAN.md`: the governing plan (it supersedes `docs/frontier_plan.md`, kept as history).
 - `docs/asset-policy.md`: art, animation, sound and fonts are openly licensed only; how assets are fetched and credited.
 - `docs/engine-audit.md`: what this repo wrote that the engine has or should have.
+- `docs/skill-games.md`: the four skill-routed games, what the router gave each prompt, what they found.
 - `docs/reference-baselines.md`: the reference games and what is measured against them.
 - `docs/design/`: step notes (rendering, motion, crowd, netcode).
 
