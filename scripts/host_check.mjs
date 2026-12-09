@@ -10,9 +10,16 @@ const [chrome, url, prefix, timeoutS = '150'] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), 'host-check-'));
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
-  '--window-size=960,600', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  '--window-size=960,600', '--enable-logging=stderr', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
 setTimeout(() => { console.log('host_check: timed out'); done(1); }, Number(timeoutS) * 1000);
+// Chrome's own log lines about the GPU process or WebGPU, printed at the end (a lost device or a GPU watchdog shows here)
+const chromeLog = [];
+let chromeTail = '';
+proc.stderr.on('data', (d) => {
+  chromeTail += d; const lines = chromeTail.split('\n'); chromeTail = lines.pop();
+  for (const l of lines) if (/gpu|webgpu|dawn|watchdog|lost|swiftshader|vulkan/i.test(l)) chromeLog.push(`${Math.round(performance.now())} ms ${l.slice(0, 300)}`);
+});
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
 const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -23,12 +30,14 @@ ws.addEventListener('message', (e) => {
   const m = JSON.parse(e.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result ?? m.error); pending.delete(m.id); }
   if (m.method === 'Runtime.consoleAPICalled') console.log('console:', m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 300));
+  if (m.method === 'Log.entryAdded') console.log(`log: ${Math.round(performance.now())} ms ${m.params.entry.level} ${m.params.entry.source} ${m.params.entry.text.slice(0, 300)}`);
   if (m.method === 'Runtime.exceptionThrown') { console.log('exception:', m.params.exceptionDetails.exception?.description); problems.push('page exception'); }
 });
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const js = async (expression) => { const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r?.exceptionDetails) console.log("page exception:", r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r?.result?.value; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await send('Runtime.enable');
+await send('Log.enable');
 await send('Page.enable');
 await send('Page.navigate', { url });
 const key = (type, code) => js(`window.dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', bubbles: true }))`);
@@ -66,7 +75,7 @@ async function grab(name) {
   const r = await js(GRAB);
   waited(`capture ${name}`, t0);
   console.log(`capture ${name}: ${await js('window.host.lastGrab')}`);
-  if (!r) { problems.push(`${name}: capture never completed`); return null; }
+  if (!r || !r.b64) { problems.push(`${name}: capture never completed`); return null; }
   const bytes = Buffer.from(r.b64, 'base64'); const rgba = new Uint8Array(r.w * r.h * 4);
   for (let y = 0; y < r.h; y++) for (let xx = 0; xx < r.w; xx++) {
     const o = y * r.pitch + xx * 4, q = (y * r.w + xx) * 4;
@@ -259,6 +268,7 @@ const culled = await js('window.host.x.playground_host_crowd_culled(window.host.
 need(culled > 0, `crowd tiers: members outside the view are culled (${culled} counted)`);
 console.log(`crowd tiers: palette ${usedTiers} matrices for 2000 members; culled ${culled}`);
 await js('window.host.x.playground_host_crowd(window.host.app, 0)');
+for (const l of chromeLog.slice(0, 60)) console.log(`chrome: ${l}`);
 console.log(`readback waits: ${waits.join(', ')}; empty submits (?kick) ${await js('window.host.x.playground_host_kicks(window.host.app)')}`);
 console.log(problems.length ? `host-check: FAIL\n  ${problems.join('\n  ')}` : 'host-check: PASS');
 done(problems.length ? 1 : 0);

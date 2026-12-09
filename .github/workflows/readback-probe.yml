@@ -8,7 +8,7 @@ on:
 
 jobs:
   probe:
-    name: host_check x ${{ matrix.n }} (${{ matrix.query }}, lavapipe ${{ matrix.lavapipe }})
+    name: host_check x ${{ matrix.n }} (${{ matrix.query }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -16,6 +16,7 @@ jobs:
         query: ["offscreen"]
         lavapipe: ["no"]
         n: [20]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -50,6 +51,6 @@ jobs:
             echo "run $i $r: $(grep -E '^readback waits' run.log)"
             [ "$i" = 1 ] && grep -E '^WebGPU adapter' run.log
             grep -E '^\s+\[FAIL\]' run.log || true
-            if [ "$r" = FAIL ] || [ "$i" = 1 ]; then grep -E '^capture |starts with capture state' run.log; fi
+            if [ "$r" = FAIL ] || [ "$i" = 1 ]; then grep -E '^capture |starts with capture state|^chrome: |^log: |^console: ' run.log | head -120; fi
           done
           echo "probe ${{ matrix.query }} lavapipe ${{ matrix.lavapipe }}: $fails of ${{ matrix.n }} runs failed"
