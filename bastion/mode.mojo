@@ -5,6 +5,9 @@ cell within one second builds a cannon instead of nothing), R restarts. Fixed 1/
 from bastion.bastion import Bastion, GW, GH, TICK, ARCHER, CANNON, EXIT_X, EXIT_Y, ENTRY_X, ENTRY_Y
 from game.draw_item import DrawItem
 from game.intent import Intent
+from bastion.art import BastionArt, setup as art_setup, draw as art_draw
+from games2d.frame2d import Frame2D
+from game.sprite_atlas import SpriteAtlas
 from game.mode import GameMode
 from geometry.vec import Real, Vec3
 from procedural.camera_math import CameraPose, look_rotation
@@ -15,6 +18,8 @@ comptime TICK_S: Float64 = 1.0 / 30.0  # TICK in Float64: wall time is Float64, 
 
 
 struct BastionMode(GameMode):
+    var art: Optional[BastionArt]  # bound by the page host once the atlas is loaded (bind_art)
+    var frames: Int  # frames stepped, for display-only animation
     var game: Bastion
     var acc: Float64
     var cx: Int
@@ -23,6 +28,8 @@ struct BastionMode(GameMode):
     var last_build_tick: Int
 
     def __init__(out self) raises:
+        self.art = None
+        self.frames = 0
         self.game = Bastion()
         self.acc = 0
         self.cx = 2
@@ -35,6 +42,8 @@ struct BastionMode(GameMode):
         return Self()
 
     def __init__(out self, *, deinit move: Self):
+        self.art = move.art^
+        self.frames = move.frames
         self.game = move.game^
         self.acc = move.acc
         self.cx = move.cx
@@ -43,6 +52,7 @@ struct BastionMode(GameMode):
         self.last_build_tick = move.last_build_tick
 
     def step(mut self, intent: Intent, frame_dt: Float64) raises:
+        self.frames += 1
         if intent.restart:
             self.game = Bastion()
             return
@@ -96,6 +106,18 @@ struct BastionMode(GameMode):
         dl.fill(Rect(8, 8, 320, 32), Color(0.05, 0.06, 0.1, 0.9))
         dl.text(Rect(16, 14, 304, 20), t, Color(1.0, 1.0, 1.0, 1.0), 18)
         return dl^
+
+    def bind_art(mut self, atlas: SpriteAtlas) raises:
+        """Look up the frames this game draws in its atlas (bastion/art.mojo); fails if one is missing."""
+        self.art = BastionArt(atlas)
+
+    def setup2d(self, mut f: Frame2D):
+        art_setup(f)
+
+    def draw2d(mut self, mut f: Frame2D) raises:
+        """The game as sprites and 2D lights (bastion/art.mojo); nothing before bind_art."""
+        if self.art:
+            art_draw(self.game, self.art.value(), self.cx, self.cy, f)
 
     def hash(self) -> UInt64:
         return self.game.hash()

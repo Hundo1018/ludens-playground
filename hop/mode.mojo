@@ -7,6 +7,9 @@ the player with the landing shake applied."""
 from hop.hop import Hop, TICK, GOAL_X
 from game.draw_item import DrawItem
 from game.intent import Intent
+from hop.art import HopArt, setup as art_setup, draw as art_draw
+from games2d.frame2d import Frame2D
+from game.sprite_atlas import SpriteAtlas
 from game.mode import GameMode
 from geometry.quat import Quat
 from geometry.vec import Real, Vec3
@@ -20,11 +23,15 @@ comptime TICK_S: Float64 = 1.0 / 60.0  # TICK in Float64: wall time is Float64, 
 
 
 struct HopMode(GameMode):
+    var art: Optional[HopArt]  # bound by the page host once the atlas is loaded (bind_art)
+    var frames: Int  # frames stepped, for display-only animation
     var game: Hop
     var acc: Float64
     var since_press: Int
 
     def __init__(out self) raises:
+        self.art = None
+        self.frames = 0
         self.game = Hop()
         self.acc = 0
         self.since_press = 1000
@@ -34,11 +41,14 @@ struct HopMode(GameMode):
         return Self()
 
     def __init__(out self, *, deinit move: Self):
+        self.art = move.art^
+        self.frames = move.frames
         self.game = move.game^
         self.acc = move.acc
         self.since_press = move.since_press
 
     def step(mut self, intent: Intent, frame_dt: Float64) raises:
+        self.frames += 1
         if intent.restart:
             self.game = Hop()
             return
@@ -84,6 +94,18 @@ struct HopMode(GameMode):
         dl.fill(Rect(8, 8, 300, 32), Color(0.05, 0.06, 0.1, 0.9))
         dl.text(Rect(16, 14, 284, 20), t, Color(1.0, 1.0, 1.0, 1.0), 18)
         return dl^
+
+    def bind_art(mut self, atlas: SpriteAtlas) raises:
+        """Look up the frames this game draws in its atlas (hop/art.mojo); fails if one is missing."""
+        self.art = HopArt(atlas)
+
+    def setup2d(self, mut f: Frame2D):
+        art_setup(f)
+
+    def draw2d(mut self, mut f: Frame2D) raises:
+        """The game as sprites and 2D lights (hop/art.mojo); nothing before bind_art."""
+        if self.art:
+            art_draw(self.game, self.art.value(), f)
 
     def hash(self) -> UInt64:
         return self.game.hash()

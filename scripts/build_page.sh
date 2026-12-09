@@ -68,4 +68,6 @@ cp "$WGPU/scripts/webgpu_enum_strings.json" "$OUT/"
 cp "$(python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')" "$OUT/host.mjs"
 # the visual showcase (scripts/build_showcase.sh) as build/page/showcase/
 bash scripts/build_showcase.sh && rm -rf "$OUT/showcase" && cp -r build/showcase "$OUT/showcase"
+# the four acceptance games (scripts/build_games.sh) as build/page/games/
+bash scripts/build_games.sh && rm -rf "$OUT/games" && cp -r build/games/site "$OUT/games"
 echo "build_page: $OUT ($(ls "$OUT" | wc -l) files)"

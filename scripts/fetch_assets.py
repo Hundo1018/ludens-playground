@@ -37,7 +37,7 @@ LICENCE_TEXTS = {
 }
 REQUIRED = ("id", "kind", "url", "file", "sha256", "license", "author", "source_page")
 CMU_HTTP = "http://mocap.cs.cmu.edu/"
-KINDS = {"texture", "model", "character", "motion", "sound", "font", "text"}
+KINDS = {"texture", "model", "character", "motion", "sound", "font", "text", "sprite"}
 
 
 def load() -> list[dict]:

@@ -19,7 +19,7 @@ def main(argv: list[str]) -> int:
     out = pathlib.Path(argv[2])
     index = {}
     for path in sorted(root.iterdir()):
-        if not path.is_file() or path.name == out.name or path.suffix not in (".lcharacter", ".ltexture", ".lmotion", ".lsound", ".lfont"):
+        if not path.is_file() or path.name == out.name or path.suffix not in (".lcharacter", ".ltexture", ".lmotion", ".lsound", ".lfont", ".latlas"):
             continue
         data = path.read_bytes()
         index[path.name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}

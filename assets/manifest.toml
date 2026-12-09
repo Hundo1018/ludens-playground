@@ -255,3 +255,60 @@ author = "CMU Graphics Lab Motion Capture Database, subject 16 (trial 55: run, 1
 source_page = "http://mocap.cs.cmu.edu/search.php?subjectnumber=16"
 acknowledgement = "The data used in this project was obtained from mocap.cs.cmu.edu."
 changes = "converted by ludens-engine's scripts/assets/motion_fk.py to the playground motion format (LMOT v2), as the other CMU trials: per-frame dof values in degrees, with bonedata and units; no channels added or altered"
+
+# The four acceptance games of docs/skill-games.md, one art style each (packed by scripts/game_art.py)
+
+[[asset]]
+id = "sprite_dcss_tiles"
+kind = "sprite"
+url = "https://opengameart.org/sites/default/files/Dungeon%20Crawl%20Stone%20Soup%20Full_0.zip"
+file = "dcss_full.zip"
+sha256 = "41b4dc79632be19c47bf4555fd61e949189bb4496771b72e2dec5715b2d7bab4"
+license = "CC0-1.0"
+author = "Dungeon Crawl Stone Soup tile artists (LICENSE.txt in the archive)"
+source_page = "https://opengameart.org/content/dungeon-crawl-32x32-tiles"
+changes = "delve: 32 px floor (limestone), wall (brick_gray), stairs, torch and monster tiles packed into delve.latlas; the player drawn from four paperdoll layers (base, armour, sword, shield) merged into one tile"
+
+[[asset]]
+id = "sprite_kenney_platformer"
+kind = "sprite"
+url = "https://opengameart.org/sites/default/files/Platformer%20Art%20Complete%20Pack_0.zip"
+file = "kenney_platformer_complete.zip"
+sha256 = "232c5644858287181ff5b20107b1969064a2833dd4ab51a6a4c5997889d2720d"
+license = "CC0-1.0"
+author = "Kenney Vleugels (www.kenney.nl)"
+source_page = "https://opengameart.org/content/platformer-art-complete-pack-often-updated"
+changes = "hop: Base pack tiles, player walk/jump frames, flag, clouds and plants packed into hop.latlas, unchanged pixels"
+
+[[asset]]
+id = "sprite_kenney_tower_defense"
+kind = "sprite"
+url = "https://opengameart.org/sites/default/files/Tower%20Defense%20%28top-down%29.zip"
+file = "kenney_tower_defense.zip"
+sha256 = "08fb8d73af19062d56dd00e91935cfd1638229723deaa32e6c1800e1ba6d442d"
+license = "CC0-1.0"
+author = "Kenney Vleugels (www.kenney.nl)"
+source_page = "https://opengameart.org/content/tower-defense-top-down"
+changes = "bastion: 64 px ground, path, tower, turret, enemy, shot and decoration tiles packed into bastion.latlas, unchanged pixels"
+
+[[asset]]
+id = "sprite_vn_characters_set1"
+kind = "sprite"
+url = "https://opengameart.org/sites/default/files/VisualNovel_Set1_MadameBerry.zip"
+file = "vn_set1_madameberry.zip"
+sha256 = "8c28e86f0bb34e1e865fe864b95340561dd8c390c35caec70305c552ff088289"
+license = "CC0-1.0"
+author = "MadameBerry"
+source_page = "https://opengameart.org/content/visual-novel-style-characters"
+changes = "lantern: Mira is body 1, skin 4, hair 2 colour 1; the layers cropped to the figure and scaled to 27 %, faces 1-9 cropped to the head, packed into lantern.latlas"
+
+[[asset]]
+id = "sprite_lighthouse_background"
+kind = "sprite"
+url = "https://opengameart.org/sites/default/files/lighthouse_0.png"
+file = "lighthouse_0.png"
+sha256 = "0a423befdd84f8688b79b853f62d0b9b40701387259a447405d4f11d0ccffed7"
+license = "CC0-1.0"
+author = "andersen"
+source_page = "https://opengameart.org/content/lighthouse-background"
+changes = "lantern: cropped to 16:9 from the top and scaled to 1152 x 648 for lantern.latlas; dawn and fog are 2D lights and a tinted overlay in the game, not edits of the picture"

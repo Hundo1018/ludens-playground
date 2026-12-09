@@ -14,7 +14,8 @@ skills ask for went:
 
 Gaps the skills hit (ludens-core #174, grid tools): no A* or flow field on a tile grid and no occupancy grid, so
 `grid_path` is a breadth-first search here, and a tower that would cut the last path is refused by running it again
-("maze placement keeps a path"); no sprites (ludens-engine #191), so towers and enemies are drawn as boxes.
+("maze placement keeps a path"); sprites came with ludens-engine #191: the
+games page draws bastion/art.mojo.
 """
 
 from game.table import Table, table_load
