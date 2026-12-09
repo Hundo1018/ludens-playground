@@ -28,7 +28,8 @@ The engine pinned before ludens-engine #207 has no AGENTS.md, feature index or s
 |---|---|
 | `frontier/` | Ludens Frontier, the streamed world (`frontier/mode.mojo` is its `GameMode`) |
 | `arena/` | the arena sample game (`arena/arena_mode.mojo`, a `GameMode` wrapper that adds no behaviour) |
-| `delve/`, `hop/`, `bastion/`, `lantern/` | four small games built through the external-skill router (roguelike, platformer, tower defense, visual novel); `docs/skill-games.md` |
+| `delve/`, `hop/`, `bastion/`, `lantern/` | four small games built through the external-skill router (roguelike, platformer, tower defense, visual novel); `docs/skill-games.md`. `<game>/art.mojo` draws each in its own art style |
+| `games2d/`, `app/games_host.mojo`, `page/games/` | the games page: 2D sprites through the engine's `SpritePass`; atlases from `scripts/game_art.py` |
 | `showcase/`, `app/showcase_host.mojo`, `page/showcase/` | the visual showcase page |
 | `app/` | wasm entry points and page hosts: `app/main.mojo` decides the `playground_*` exports |
 | `page/` | the Frontier page (JavaScript) |
@@ -45,6 +46,7 @@ Run from the engine's wasm environment: `pixi run --manifest-path build/deps/lud
 | wasm module | `bash scripts/build_wasm.sh` (build/playground.wasm) |
 | native == wasm64 | `bash scripts/check_parity.sh` |
 | showcase page | `bash scripts/build_showcase.sh`, then `node scripts/showcase_check.mjs ...` (README "Visual showcase") |
+| games page | `bash scripts/build_games.sh`, serve `build/games/site/`, then `node scripts/games_check.mjs <chrome> <url> <prefix>` |
 | the site | `bash scripts/build_page.sh` (what `.github/workflows/pages.yml` builds and plays) |
 | docs and hooks | `python3 scripts/check_docs.py`, `python3 scripts/hooks.py --selftest` |
 

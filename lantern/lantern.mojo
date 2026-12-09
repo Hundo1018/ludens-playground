@@ -12,7 +12,7 @@ Where each thing the skills ask for went:
   * which lines were read, for skip-read: a list kept here (`seen`), a stand-in for ludens-engine #216.
 
 Gaps the skills hit: typewriter reveal, backlog, auto and skip-read (ludens-engine #216), character and background
-images (#191). Ink or Yarn scripts would go through ludens-engine `scripts/dialogue_import.py` first.
+images were #191; they are now sprites (lantern/art.mojo). Ink or Yarn scripts would go through ludens-engine `scripts/dialogue_import.py` first.
 """
 
 from gameplay.dialogue import DialogueGraph, DialogueState

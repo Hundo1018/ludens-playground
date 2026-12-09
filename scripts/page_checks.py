@@ -48,7 +48,7 @@ def main() -> None:
         # a third argument that is a directory (host_check's shots) goes under build/
         extra = [str(ROOT / e) if e.startswith("build/") else e for e in extra]
         for r in range(runs):
-            proc = subprocess.run(["node", script, chrome, base + path, *extra], cwd=ROOT, capture_output=True, text=True)
+            proc = subprocess.run(["node", script, chrome, base + path, *extra], cwd=ROOT, capture_output=True, text=True, check=False)
             lines = (proc.stdout + proc.stderr).splitlines()
             ok = proc.returncode == 0
             print(f"{'PASS' if ok else 'FAIL'} {name} ({path}){'' if runs == 1 else f' run {r + 1}'}")

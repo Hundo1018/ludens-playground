@@ -44,10 +44,9 @@ def main() raises:
     var issues = g.issues()
     for i in issues:
         print("issue", i.kind, i.node, i.detail)
-    # the one issue: "night" offers two choices with complementary conditions (trust >= 2, trust < 2); check_dialogue
-    # does not compare conditions, so it reports the node as one where the player could be stuck (ludens-engine #304)
-    c.ok(len(issues) == 1 and issues[0].kind == 2 and issues[0].node == g.script.start_of("night"),
-         "check_dialogue reports only the complementary conditions at night")
+    # "night" offers two choices with complementary conditions (trust >= 2, trust < 2); before ludens-engine #308
+    # check_dialogue reported it as a node where the player could be stuck, now it sees one of them is always open
+    c.ok(len(issues) == 0, "check_dialogue finds no issue (the complementary conditions at night are covered)")
     print("native lantern nodes", len(g.script.graph.nodes), "choices", len(g.script.graph.choices), "keys",
           len(g.script.keys), "first line:", g.speaker(), "|", g.line())
 

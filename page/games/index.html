@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ludens 四款驗收遊戲</title>
+<style>
+html,body{margin:0;background:#0d0f14;color:#9aa4b2;font:14px system-ui}
+canvas{display:block;margin:0 auto;max-width:100vw;height:auto}
+p,nav{text-align:center;margin:8px 12px}
+nav a{margin:0 8px;color:#c9d4e2}
+nav a.on{color:#ffd166;font-weight:600}
+</style>
+</head><body>
+<nav id="games"></nav>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<p id="help"></p>
+<p>需要支援 WebGPU 與 64 位元 WebAssembly 記憶體的瀏覽器（Chrome 133 以上或 Firefox 134 以上，桌面版）。美術素材皆為 CC0，來源見 <a href="../credits.html">素材授權</a>。</p>
+<p><a href="../index.html">Frontier</a> · <a href="font-LICENSE.txt">字型授權（Noto Sans TC，SIL OFL 1.1）</a></p>
+<pre id="log"></pre>
+<script type="module" src="./games.js"></script>
+</body></html>

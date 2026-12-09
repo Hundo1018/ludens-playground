@@ -164,6 +164,10 @@ jobs:
           NATIVE=$(pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/showcase_native.mojo | tee /dev/stderr | sed -n 's/^showcase hash 600 frames seed 7: //p')
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/showcase_check.mjs \
             "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/showcase/index.html?offscreen" build/shots/showcase 900 "$NATIVE"
+      - name: "Four acceptance games: each loads its own atlas and draws; four styles differ in most pixels (scripts/games_check.mjs)"
+        run: |
+          pixi run --manifest-path engine/pixi.toml -e wasm node scripts/games_check.mjs \
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/games/" build/shots/games 900
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/page
@@ -205,7 +209,7 @@ jobs:
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_frontier_native.sh --require-gpu
       - name: "Skill-routed games (#125): roguelike, platformer, tower defense, visual novel"
         run: |
-          for t in delve hop bastion lantern; do
+          for t in delve hop bastion lantern games_art; do
             pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}_native.mojo
           done
       - name: Native and wasm give the same numbers

@@ -15,8 +15,8 @@ thing the skills ask for went:
     every gap in `LEVEL` against them.
 
 Gaps the skills hit: no 2D physics or plane constraint (ludens-core #173), so the 3D capsule's z is put back to 0
-after each tick; no one-way platforms (#173); no wall jump (ludens-core #175); no sprites or tilemap (ludens-engine
-#191), so the level is drawn with boxes.
+after each tick; no one-way platforms (#173); no wall jump (ludens-core #175); sprites came with ludens-engine
+#191: the games page draws hop/art.mojo.
 """
 
 from geometry.vec import Real, Vec3

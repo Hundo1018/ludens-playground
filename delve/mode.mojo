@@ -1,11 +1,15 @@
 """Delve as a `GameMode`: the turn-based roguelike in delve/delve.mojo on the engine's game seam, drawn top-down.
 
 A move is taken on the frame the stick or key goes from rest to a direction (one tile per press), Space waits a turn,
-R starts a new run on the next seed. Walls are boxes, the player, monsters and stairs are spheres; the HUD shows the
+R starts a new run on the next seed. In the games page it is drawn as 32 px dungeon tiles (delve/art.mojo); `scene` keeps the
+box-and-sphere view for the 3D shell. The HUD shows the
 floor, hit points, kills and the deepest floor of the profile."""
 from delve.delve import Delve, W, H
 from game.draw_item import DrawItem
 from game.intent import Intent
+from delve.art import DelveArt, setup as art_setup, draw as art_draw
+from game.scene2d import Scene2D
+from game.sprite_atlas import SpriteAtlas
 from game.mode import GameMode
 from geometry.vec import Real, Vec3
 from procedural.camera_math import CameraPose, look_rotation
@@ -25,11 +29,17 @@ def _dir(intent: Intent) -> Tuple[Int, Int]:
 
 
 struct DelveMode(GameMode):
+    var art: Optional[DelveArt]  # bound by the page host once the atlas is loaded (bind_art)
+    var atlas: Optional[SpriteAtlas]  # the atlas bind_art got, for GameMode.sprite_atlases
+    var frames: Int  # frames stepped, for display-only animation
     var game: Delve
     var seed: UInt64
     var held: Bool
 
     def __init__(out self) raises:
+        self.art = None
+        self.atlas = None
+        self.frames = 0
         self.seed = 1
         self.game = Delve(self.seed)
         self.held = False
@@ -39,11 +49,15 @@ struct DelveMode(GameMode):
         return Self()
 
     def __init__(out self, *, deinit move: Self):
+        self.art = move.art^
+        self.atlas = move.atlas^
+        self.frames = move.frames
         self.game = move.game^
         self.seed = move.seed
         self.held = move.held
 
     def step(mut self, intent: Intent, frame_dt: Float64) raises:
+        self.frames += 1
         if intent.restart:
             self.seed += 1
             self.game = Delve(self.seed)
@@ -94,6 +108,31 @@ struct DelveMode(GameMode):
         dl.fill(Rect(8, 8, 360, 32), Color(0.05, 0.06, 0.1, 0.9))
         dl.text(Rect(16, 14, 344, 20), text, Color(1.0, 1.0, 1.0, 1.0), 18)
         return dl^
+
+    def bind_art(mut self, atlas: SpriteAtlas) raises:
+        """Look up the frames this game draws in its atlas (delve/art.mojo); fails if one is missing."""
+        self.atlas = atlas.copy()
+        self.art = DelveArt(atlas)
+
+    def setup2d(self, mut f: Scene2D):
+        art_setup(f)
+
+    def draw2d(mut self, mut f: Scene2D) raises:
+        """The game as sprites and 2D lights (delve/art.mojo); nothing before bind_art."""
+        if self.art:
+            art_draw(self.game, self.art.value(), self.frames, f)
+
+    def sprite_atlases(self) raises -> List[SpriteAtlas]:
+        """GameMode hook (ludens-engine #191): the atlas given to bind_art; none before it."""
+        var out = List[SpriteAtlas]()
+        if self.atlas:
+            out.append(self.atlas.value().copy())
+        return out^
+
+    def scene2d(mut self, mut s: Scene2D) raises:
+        """GameMode hook (ludens-engine #191): layers, lights and camera settings, then this frame's sprites."""
+        self.setup2d(s)
+        self.draw2d(s)
 
     def hash(self) -> UInt64:
         return self.game.hash()
