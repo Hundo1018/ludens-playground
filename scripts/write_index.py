@@ -4,7 +4,7 @@ files are converted, so a changed file changes its hash here.
 
     python3 scripts/write_index.py <dir> <index.json>
 
-The index lists the converted assets only (the .l* files), not itself. Standard library only."""
+The index lists the converted assets only (the .l* files, and .mp3 music and .json lists beside them), not itself. Standard library only."""
 import hashlib
 import json
 import pathlib
@@ -19,7 +19,7 @@ def main(argv: list[str]) -> int:
     out = pathlib.Path(argv[2])
     index = {}
     for path in sorted(root.iterdir()):
-        if not path.is_file() or path.name == out.name or path.suffix not in (".lcharacter", ".ltexture", ".lmotion", ".lsound", ".lfont", ".latlas"):
+        if not path.is_file() or path.name == out.name or path.suffix not in (".lcharacter", ".ltexture", ".lmotion", ".lsound", ".lfont", ".latlas", ".mp3", ".json"):
             continue
         data = path.read_bytes()
         index[path.name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}

@@ -70,4 +70,6 @@ cp "$(python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')" "$OUT
 bash scripts/build_showcase.sh && rm -rf "$OUT/showcase" && cp -r build/showcase "$OUT/showcase"
 # the four acceptance games (scripts/build_games.sh) as build/page/games/
 bash scripts/build_games.sh && rm -rf "$OUT/games" && cp -r build/games/site "$OUT/games"
+# Ember (scripts/build_ember.sh) as build/page/ember/
+bash scripts/build_ember.sh && rm -rf "$OUT/ember" && cp -r build/ember/site "$OUT/ember"
 echo "build_page: $OUT ($(ls "$OUT" | wc -l) files)"

@@ -168,6 +168,11 @@ jobs:
         run: |
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/games_check.mjs \
             "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/games/" build/shots/games 900
+      - name: "Ember: assets load, 2D sprites over the lit 3D hall, every effect switch changes the picture, wasm64 hash equals native, the mix, save and load (scripts/ember_check.mjs)"
+        run: |
+          NATIVE=$(pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/ember_native.mojo | tee /dev/stderr | sed -n 's/^native ember hash //p')
+          pixi run --manifest-path engine/pixi.toml -e wasm node scripts/ember_check.mjs \
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/ember/index.html?offscreen" build/shots/ember 1500 "$NATIVE"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/page
@@ -207,9 +212,9 @@ jobs:
         run: |
           export VK_ICD_FILENAMES="$(ls $LVP_DIR/lvp_icd*.json | head -1)"
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_frontier_native.sh --require-gpu
-      - name: "Skill-routed games (#125): roguelike, platformer, tower defense, visual novel"
+      - name: "Skill-routed games (#125, #131): roguelike, platformer, tower defense, visual novel, action roguelite"
         run: |
-          for t in delve hop bastion lantern games_art; do
+          for t in delve hop bastion lantern games_art ember; do
             pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}_native.mojo
           done
       - name: Native and wasm give the same numbers
