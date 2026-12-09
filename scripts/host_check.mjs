@@ -79,6 +79,7 @@ const differ = (a, b) => { let n = 0; for (let q = 0; q < a.length; q += 4) if (
 for (let i = 0; i < 240; i++) { if ((await js('window.host && window.host.frames')) > 10) break; await sleep(250); }
 console.log('frames', await js('window.host && window.host.frames'), 'error', await js('window.host && window.host.error'));
 need((await js('window.host && window.host.frames')) > 10, 'the Frontier page draws frames');
+console.log('WebGPU adapter:', await js('navigator.gpu.requestAdapter().then((a) => (a ? JSON.stringify({ vendor: a.info.vendor, architecture: a.info.architecture, device: a.info.device, description: a.info.description }) : "none"))'));
 // W2: the HUD's frame time is the page's measurement. One frame can measure 0 when it is faster than the clock's
 // resolution, so the check passes when any of 30 consecutive frames measures above 0.
 let frameMax = 0;
