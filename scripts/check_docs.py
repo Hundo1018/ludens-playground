@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Docs an agent can reach: every docs/*.md (and docs/design/*.md) is named in README.md or AGENT.md, and every
-repo path that AGENT.md names in backticks exists.
+"""Docs an agent can reach: every docs/*.md (and docs/design/*.md) is named in README.md or AGENTS.md, and every
+repo path that AGENTS.md names in backticks exists.
 
     python3 scripts/check_docs.py              # exit 1 on a finding
     python3 scripts/check_docs.py --selftest
@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRIES = ["README.md", "AGENT.md"]
+ENTRIES = ["README.md", "AGENTS.md"]
 PATH_TOKEN = re.compile(r"`((?:docs|scripts|tests|app|arena|frontier|showcase|page)/[A-Za-z0-9_./*-]*)`")
 
 
@@ -23,18 +23,18 @@ def findings(root: Path) -> list[str]:
     out = []
     for p in sorted((root / "docs").glob("*.md")):
         if f"docs/{p.name}" not in text:
-            out.append(f"docs/{p.name} is named in neither README.md nor AGENT.md")
+            out.append(f"docs/{p.name} is named in neither README.md nor AGENTS.md")
     if any((root / "docs/design").glob("*.md")) and "docs/design/" not in text:
-        out.append("docs/design/ is named in neither README.md nor AGENT.md")
-    agent = root / "AGENT.md"
+        out.append("docs/design/ is named in neither README.md nor AGENTS.md")
+    agent = root / "AGENTS.md"
     if agent.exists():
         for tok in sorted(set(PATH_TOKEN.findall(agent.read_text(encoding="utf-8")))):
             path = tok.split(" ")[0].rstrip("/")
             if "*" in path:
                 if not list(root.glob(path)):
-                    out.append(f"AGENT.md names `{tok}`, which matches nothing")
+                    out.append(f"AGENTS.md names `{tok}`, which matches nothing")
             elif not (root / path).exists():
-                out.append(f"AGENT.md names `{tok}`, which does not exist")
+                out.append(f"AGENTS.md names `{tok}`, which does not exist")
     return out
 
 
@@ -45,11 +45,11 @@ def selftest() -> int:
         (r / "docs/a.md").write_text("# a\n")
         (r / "docs/design/s.md").write_text("# s\n")
         (r / "README.md").write_text("see docs/a.md\n")
-        (r / "AGENT.md").write_text("`docs/design/` and `scripts/gone.sh`\n")
+        (r / "AGENTS.md").write_text("`docs/design/` and `scripts/gone.sh`\n")
         got = findings(r)
-        ok = got == ["AGENT.md names `scripts/gone.sh`, which does not exist"]
+        ok = got == ["AGENTS.md names `scripts/gone.sh`, which does not exist"]
         (r / "README.md").write_text("nothing\n")
-        ok = ok and "docs/a.md is named in neither README.md nor AGENT.md" in findings(r)
+        ok = ok and "docs/a.md is named in neither README.md nor AGENTS.md" in findings(r)
     print("check_docs selftest:", "ok" if ok else f"FAILED {got}")
     return 0 if ok else 1
 

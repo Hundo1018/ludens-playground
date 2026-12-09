@@ -1,6 +1,6 @@
 name: docs
 
-# The entry points an agent reads: every doc reachable from README.md or AGENT.md, AGENT.md's paths exist, and the
+# The entry points an agent reads: every doc reachable from README.md or AGENTS.md, AGENTS.md's paths exist, and the
 # hook rules' selftest. Seconds; no toolchain.
 on:
   push:

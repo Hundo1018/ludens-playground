@@ -203,6 +203,11 @@ jobs:
         run: |
           export VK_ICD_FILENAMES="$(ls $LVP_DIR/lvp_icd*.json | head -1)"
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_frontier_native.sh --require-gpu
+      - name: "Skill-routed games (#125): roguelike, platformer, tower defense, visual novel"
+        run: |
+          for t in delve hop bastion lantern; do
+            pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}_native.mojo
+          done
       - name: Native and wasm give the same numbers
         run: |
           HOST="$(pixi run --manifest-path engine/pixi.toml -e wasm python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')"
