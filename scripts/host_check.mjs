@@ -54,10 +54,10 @@ function png(w, h, rgba) {
 // Ask the host for one captured frame and return its pixels (RGBA) as base64 with the size.
 const GRAB = `(async () => {
   const h = window.host, x = h.x, app = h.app, c = document.querySelector('canvas');
-  const before = x.playground_host_capture_state(app), f0 = h.frames;
+  const before = x.playground_host_capture_state(app), f0 = h.frames, t0 = performance.now();
   x.playground_host_request_capture(app);
   let i = 0;
-  for (; i < 900 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  for (; performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
   h.lastGrab = 'state before ' + before + ', ' + i + ' animation frames, ' + (h.frames - f0) + ' host frames';
   const p = x.playground_host_capture_ptr(app); if (p === 0n) return null;
   const pitch = x.playground_host_capture_pitch(app), w = c.width, hgt = c.height;
@@ -99,6 +99,23 @@ let frameMax = 0;
 for (let i = 0; i < 30; i++) { frameMax = Math.max(frameMax, await js('window.host.x.playground_host_frame_ms(window.host.app)')); await sleep(40); }
 need(frameMax > 0, `the HUD frame time is the page's measurement (W2: max over 30 frames ${frameMax.toFixed(3)} ms)`);
 const hub = await grab('hub');
+// A capture overtaken by a newer request is dropped, and the frame read is the one drawn for the newer request: request
+// one, let it start drawing, request again, and wait. The old protocol handed the first frame to the second reader and
+// left one capture in flight that nobody read (2026-12-09, 5 of 32 CI runs).
+const overtake = await js(`(async () => {
+  const h = window.host, x = h.x, app = h.app, d0 = x.playground_host_capture_dropped(app);
+  x.playground_host_request_capture(app);
+  for (let i = 0; i < 600 && x.playground_host_capture_state(app) !== 1; i++) await new Promise((r) => requestAnimationFrame(r));
+  const inFlight = x.playground_host_capture_state(app);
+  x.playground_host_request_capture(app);
+  const t0 = performance.now();
+  while (performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n) await new Promise((r) => requestAnimationFrame(r));
+  const got = x.playground_host_capture_ptr(app) !== 0n;
+  if (got) x.playground_host_capture_release(app);
+  return { inFlight, got, dropped: x.playground_host_capture_dropped(app) - d0 };
+})()`);
+need(overtake && overtake.inFlight === 1 && overtake.got && overtake.dropped === 1,
+  `capture: a request overtaken while in flight is dropped and the newer one is answered (${JSON.stringify(overtake)})`);
 await key('keydown', 'KeyW'); await key('keydown', 'KeyD');
 await sleep(2500);
 await key('keyup', 'KeyD'); await key('keyup', 'KeyW');
@@ -241,7 +258,8 @@ need((await js('window.host.x.playground_host_crowd(window.host.app, 0)')) === 0
 const drawOnce = () => js(`(async () => {
   const h = window.host, x = h.x, app = h.app;
   x.playground_host_request_capture(app);
-  for (let i = 0; i < 2000 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  const t0 = performance.now();
+  for (; performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n;) await new Promise((r) => requestAnimationFrame(r));
   const ok = x.playground_host_capture_ptr(app) !== 0n;
   if (ok) x.playground_host_capture_release(app);
   return ok;
@@ -269,6 +287,6 @@ need(culled > 0, `crowd tiers: members outside the view are culled (${culled} co
 console.log(`crowd tiers: palette ${usedTiers} matrices for 2000 members; culled ${culled}`);
 await js('window.host.x.playground_host_crowd(window.host.app, 0)');
 for (const l of chromeLog.slice(0, 60)) console.log(`chrome: ${l}`);
-console.log(`readback waits: ${waits.join(', ')}; empty submits (?kick) ${await js('window.host.x.playground_host_kicks(window.host.app)')}`);
+console.log(`readback waits: ${waits.join(', ')}; captures dropped as overtaken ${await js('window.host.x.playground_host_capture_dropped(window.host.app)')}`);
 console.log(problems.length ? `host-check: FAIL\n  ${problems.join('\n  ')}` : 'host-check: PASS');
 done(problems.length ? 1 : 0);

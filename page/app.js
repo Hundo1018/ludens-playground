@@ -215,7 +215,6 @@ async function boot() {
   setNetview(netviewOn);
   if (params.has("debug")) x.playground_host_debug(app, 1);
   if (params.has("notex")) x.playground_host_notex(app, 1); // debug: an untextured comparison frame
-  if (params.has("kick")) x.playground_host_kick(app, 1); // offscreen: keep the queue moving while a readback waits
   if (params.has("bench")) x.playground_host_bench_draw(app, 1); // step 7 timing: draw every frame into the target
   if (params.has("crowd")) x.playground_host_crowd(app, Number(params.get("crowd"))); // step 7 measurement
   // W11: ?crowdworker takes the crowd's stepping off the page: a Worker (crowd.worker.mjs, crowd/crowd.wasm) steps it and
