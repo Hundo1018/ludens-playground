@@ -104,7 +104,13 @@ struct Host(Movable):
     var capture_target: Optional[Texture]
     var capture_req: Optional[MapRequest]
     var capture_ptr: UInt64
-    var want_capture: Bool
+    # A capture belongs to the request it answers: requests are numbered, a capture records the number it was issued
+    # for, and a result that a newer request has overtaken is dropped, so a reader never gets a frame drawn before its
+    # request (2026-12-09: a late first capture left one stale frame and one unread capture in flight, and the next
+    # readbacks waited behind that capture's draw; host_check failed 5 of 32 runs on CI that way).
+    var capture_requested: Int32
+    var capture_issued: Int32
+    var capture_dropped: Int32
     var offscreen: Bool
     var bench_draw: Bool  # step 7 timing: draw every frame into the offscreen target, no readback
     var frame_ms: Float32
@@ -194,7 +200,9 @@ struct Host(Movable):
         self.capture_target = None
         self.capture_req = None
         self.capture_ptr = 0
-        self.want_capture = False
+        self.capture_requested = 0
+        self.capture_issued = 0
+        self.capture_dropped = 0
         self.offscreen = False
         self.bench_draw = False
         self.frame_ms = 0
@@ -286,7 +294,9 @@ struct Host(Movable):
         self.capture_target = move.capture_target^
         self.capture_req = move.capture_req^
         self.capture_ptr = move.capture_ptr
-        self.want_capture = move.want_capture
+        self.capture_requested = move.capture_requested
+        self.capture_issued = move.capture_issued
+        self.capture_dropped = move.capture_dropped
         self.offscreen = move.offscreen
         self.bench_draw = move.bench_draw
         self.frame_ms = move.frame_ms
@@ -812,7 +822,7 @@ struct Host(Movable):
             ))
 
     def _capture(mut self, format: UInt32) raises:
-        if self.want_capture and not self.capture_req:
+        if self.capture_requested > self.capture_issued and not self.capture_req:
             # Frames are read back from an app-owned target: headless Chrome cannot read a canvas texture.
             if not self.capture:
                 self.capture = FrameCapture(self.boot.device(), self.width, self.height)
@@ -824,12 +834,18 @@ struct Host(Movable):
             var target = self.capture_target.value().handle().raw
             self._draw(target, format)
             self.capture_req = self.capture.value().capture(self.boot.device(), target)
-            self.want_capture = False
+            self.capture_issued = self.capture_requested
 
     def _finish_capture(mut self) raises:
         if self.capture_req and self.capture_req.value().ready():
             var req = self.capture_req.take()
-            self.capture_ptr = UInt64(Int(req.take()))
+            var ptr = UInt64(Int(req.take()))
+            if self.capture_issued == self.capture_requested:
+                self.capture_ptr = ptr
+            else:
+                # a newer request came while this one was in flight: drop it, the next frame captures for that request
+                self.capture.value().unmap()
+                self.capture_dropped += 1
 
     def frame(mut self, dt: Float64) raises -> Int32:
         """0 while the GPU is still being set up, 1 once a frame was drawn."""
@@ -1096,8 +1112,33 @@ def playground_host_bench_draw(app: UInt64, on: Int32) abi("C"):
 
 
 @export
-def playground_host_request_capture(app: UInt64) abi("C"):
-    _host(app)[].want_capture = True
+def playground_host_capture_state(app: UInt64) abi("C") -> Int32:
+    """1 while a capture's readback is in flight, 2 while a captured frame waits for release, 0 otherwise."""
+    var h = _host(app)
+    if h[].capture_req:
+        return 1
+    if h[].capture_ptr != 0:
+        return 2
+    return 0
+
+
+@export
+def playground_host_request_capture(app: UInt64) abi("C") -> Int32:
+    """Ask for a frame drawn after this call; returns the request's number. A captured frame nobody released is
+    dropped first, so `playground_host_capture_ptr` turns non-zero only for a frame drawn for this request."""
+    var h = _host(app)
+    if h[].capture_ptr != 0:
+        h[].capture_ptr = 0
+        h[].capture.value().unmap()
+        h[].capture_dropped += 1
+    h[].capture_requested += 1
+    return h[].capture_requested
+
+
+@export
+def playground_host_capture_dropped(app: UInt64) abi("C") -> Int32:
+    """How many captured frames were dropped because a newer request overtook them."""
+    return _host(app)[].capture_dropped
 
 
 @export

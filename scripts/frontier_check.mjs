@@ -66,7 +66,8 @@ function png(w, h, rgba) {
 const GRAB = `(async () => {
   const s = window.host, x = s.x, app = s.app, c = document.querySelector('canvas');
   x.playground_host_request_capture(app);
-  for (let i = 0; i < 900 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  const t0 = performance.now();
+  for (; performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n;) await new Promise((r) => requestAnimationFrame(r));
   const p = x.playground_host_capture_ptr(app); if (p === 0n) return null;
   const pitch = x.playground_host_capture_pitch(app), w = c.width, h = c.height;
   const d = s.rt.bytes(p, pitch * h).slice(); x.playground_host_capture_release(app);
