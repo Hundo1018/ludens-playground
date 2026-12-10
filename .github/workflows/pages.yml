@@ -46,6 +46,13 @@ jobs:
       RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '3' || '1' }}
     steps:
       - uses: actions/checkout@v5
+      # The downloaded asset sources (build/assets/src): fetched once per manifest, not from opengameart.org and the
+      # CMU host on every run. fetch_assets.py checks each cached file's sha256 and fetches a wrong one again.
+      - uses: actions/cache@v4
+        with:
+          path: build/assets/src
+          key: assets-src-${{ hashFiles('assets/manifest.toml') }}
+          restore-keys: assets-src-
       - name: "Assets - manifest, licences and credits agree"
         run: python3 scripts/fetch_assets.py --check
       - uses: actions/checkout@v5
@@ -184,6 +191,13 @@ jobs:
     if: github.event_name != 'schedule' || needs.fresh.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v5
+      # The downloaded asset sources (build/assets/src): fetched once per manifest, not from opengameart.org and the
+      # CMU host on every run. fetch_assets.py checks each cached file's sha256 and fetches a wrong one again.
+      - uses: actions/cache@v4
+        with:
+          path: build/assets/src
+          key: assets-src-${{ hashFiles('assets/manifest.toml') }}
+          restore-keys: assets-src-
       - uses: actions/checkout@v5
         with:
           repository: Hundo1018/ludens-engine
