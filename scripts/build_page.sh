@@ -62,6 +62,9 @@ for f in CesiumMan.lcharacter Fox.lcharacter concrete_wall_003.ltexture rocks_gr
 cp build/deps/ludens-engine/shell/web/worklet.js "$OUT/"  # the engine's AudioWorklet ring player (W8)
 python3 scripts/write_index.py "$OUT/assets" "$OUT/assets/index.json"
 python3 scripts/write_credits_html.py assets/CREDITS.md "$OUT/credits.html"
+# the licenses of the code and font in the page (musl, the Ludens components, miniaudio, Noto Sans TC): the engine's script
+python3 build/deps/ludens-engine/scripts/third_party.py web "$OUT" --deps build/deps
+python3 build/deps/ludens-engine/scripts/third_party.py --built "$OUT"
 WGPU=build/deps/wgpu-mojo
 cp "$WGPU/web/webgpu_host.mjs" "$WGPU/web/webgpu_impl.mjs" "$WGPU/web/webgpu_runtime.mjs" "$WGPU/web/webgpu_layout.json" "$OUT/"
 cp "$WGPU/scripts/webgpu_enum_strings.json" "$OUT/"
