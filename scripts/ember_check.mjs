@@ -77,7 +77,8 @@ const allStats = async () => { const o = {}; for (let i = 0; i < STATS.length; i
 // a slow runner draws a frame in 15 to 25 s (SwiftShader) and loads 21 MB between frames: wait by the clock, and for
 // two frames, not six
 for (const end = Date.now() + Number(process.env.EMBER_LOAD_MS || 720000); Date.now() < end;) {
-  if ((await js('window.host && window.host.error')) !== '' && (await js('window.host && window.host.error')) !== undefined) break;
+  // one read: two reads raced the page's start (undefined, then '') and ended the wait before anything had loaded
+  if (await js('window.host && window.host.error')) break;
   if ((await js('window.host && window.host.frames')) >= 2 && await js('window.host.art') && await js('window.host.font') && (await js('window.host.textures')) === 4 &&
       (await js('window.host.clips')) === 41 && await js('window.host.audioReady') && (await js('window.host.tracks')) === 5) break;
   await sleep(250);
