@@ -1,5 +1,5 @@
 # name  sibling-checkout  rev   (build/deps/<name> is a clean export of that rev; see scripts/deps.sh)
-ludens-core ../ludens-core f7ef15f7889c6a572a887219587bcc2e9137f82e
+ludens-core ../ludens-core 8d51000a413c51146ed69c817185944d1f37578f
 wgpu-mojo ../wgpu-mojo e8c0e5f4d533491ba5b52994faca71170a85407d
 miniaudio-mojo ../miniaudio-mojo/miniaudio-mojo a41e22425432
 ludens-engine ../ludens-engine a7ebde20cca06214ce0473d9018036e07c0230e1
