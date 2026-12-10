@@ -8,6 +8,7 @@ from arena.arena_mode import ArenaMode
 from game.intent import Intent
 from delve.delve import Delve
 from hop.hop import Hop
+from ember.mode import EmberMode
 from bastion.bastion import Bastion
 from lantern.lantern import Lantern
 from game.scene2d import Scene2D
@@ -191,6 +192,21 @@ def playground_lantern_art_hash(steps: Int32) abi("C") -> UInt64:
         return 0
 
 
+@export
+def playground_ember_hash(ticks: Int32) abi("C") -> UInt64:
+    """Ember (the action roguelite of #131) on seed 42, played by its bot for `ticks` ticks of 1/60 s: the hash of the
+    rules and the stage (particles, lights, shake). 0 on failure."""
+    try:
+        var m = EmberMode(42)
+        m.attract = True
+        for _ in range(Int(ticks)):
+            m.real_tick()
+        return m.hash()
+    except e:
+        print("playground_ember_hash:", e)
+        return 0
+
+
 def main() raises:
     for f in range(1, 4):
         print("native frames", f, playground_arena_hash(Int32(f)))
@@ -203,6 +219,8 @@ def main() raises:
         print("native game bastion turns", t, playground_bastion_hash(Int32(t)))
     for t in [1, 3, 8]:
         print("native game lantern turns", t, playground_lantern_hash(Int32(t)))
+    for t in [1, 600, 1800]:
+        print("native game ember turns", t, playground_ember_hash(Int32(t)))
     for t in [1, 400]:
         print("native game delve_art turns", t, playground_delve_art_hash(Int32(t)))
     for t in [1, 120, 700]:

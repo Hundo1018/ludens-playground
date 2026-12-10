@@ -29,6 +29,7 @@ The engine pinned before ludens-engine #207 has no AGENTS.md, feature index or s
 | `frontier/` | Ludens Frontier, the streamed world (`frontier/mode.mojo` is its `GameMode`) |
 | `arena/` | the arena sample game (`arena/arena_mode.mojo`, a `GameMode` wrapper that adds no behaviour) |
 | `delve/`, `hop/`, `bastion/`, `lantern/` | four small games built through the external-skill router (roguelike, platformer, tower defense, visual novel); `docs/skill-games.md`. `<game>/art.mojo` draws each in its own art style |
+| `ember/`, `app/ember_host.mojo`, `page/ember/` | Ember, the action roguelite that mixes 2D sprites with a lit 3D hall, two ECS worlds and eleven routed skills; its own host and page (`scripts/build_ember.sh`, `scripts/ember_check.mjs`) |
 | `games2d/`, `app/games_host.mojo`, `page/games/` | the games page: 2D sprites through the engine's `SpritePass`; atlases from `scripts/game_art.py` |
 | `showcase/`, `app/showcase_host.mojo`, `page/showcase/` | the visual showcase page |
 | `app/` | wasm entry points and page hosts: `app/main.mojo` decides the `playground_*` exports |
@@ -46,6 +47,7 @@ Run from the engine's wasm environment: `pixi run --manifest-path build/deps/lud
 | wasm module | `bash scripts/build_wasm.sh` (build/playground.wasm) |
 | native == wasm64 | `bash scripts/check_parity.sh` |
 | showcase page | `bash scripts/build_showcase.sh`, then `node scripts/showcase_check.mjs ...` (README "Visual showcase") |
+| Ember page | `bash scripts/build_ember.sh`, serve `build/ember/site/`, then `node scripts/ember_check.mjs <chrome> <url>?offscreen <prefix> 1500 <native hash>` |
 | games page | `bash scripts/build_games.sh`, serve `build/games/site/`, then `node scripts/games_check.mjs <chrome> <url> <prefix>` |
 | the site | `bash scripts/build_page.sh` (what `.github/workflows/pages.yml` builds and plays) |
 | docs and hooks | `python3 scripts/check_docs.py`, `python3 scripts/hooks.py --selftest` |
@@ -57,7 +59,7 @@ Builds and browser checks longer than 10 minutes go to CI: push the branch and r
 - `docs/PLAN.md`: the governing plan (it supersedes `docs/frontier_plan.md`, kept as history).
 - `docs/asset-policy.md`: art, animation, sound and fonts are openly licensed only; how assets are fetched and credited.
 - `docs/engine-audit.md`: what this repo wrote that the engine has or should have.
-- `docs/skill-games.md`: the four skill-routed games, what the router gave each prompt, what they found.
+- `docs/skill-games.md`: the four skill-routed games and Ember, what the router gave each prompt, what they found.
 - `docs/reference-baselines.md`: the reference games and what is measured against them.
 - `docs/design/`: step notes (rendering, motion, crowd, netcode).
 
