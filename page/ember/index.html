@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ember：Ludens 的橫向動作遊戲</title>
+<style>
+html,body{margin:0;background:#07080c;color:#9aa4b2;font:14px system-ui}
+#wrap{position:relative;margin:0 auto;max-width:1280px}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+p{text-align:center;margin:8px 12px}
+button{margin:2px;font:inherit}
+a{color:#c8a064}
+#pad{position:absolute;inset:0;display:none;touch-action:none;user-select:none;-webkit-user-select:none}
+#pad.on{display:block}
+#stick{position:absolute;left:4%;bottom:8%;width:22%;aspect-ratio:1;border-radius:50%;border:2px solid #fff5;background:#fff1}
+#knob{position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:#fff6}
+.btn{position:absolute;width:11%;aspect-ratio:1;border-radius:50%;border:2px solid #fff5;background:#fff1;color:#fffc;display:flex;align-items:center;justify-content:center;font-size:clamp(10px,2vw,18px)}
+.btn.down{background:#fff5}
+#b0{right:5%;bottom:8%}#b1{right:18%;bottom:16%}#b2{right:5%;bottom:30%}
+</style>
+</head><body>
+<div id="wrap">
+<canvas id="canvas" width="1280" height="720"></canvas>
+<div id="pad"><div id="stick"><div id="knob"></div></div><div class="btn" id="b0">跳</div><div class="btn" id="b1">打</div><div class="btn" id="b2">衝</div></div>
+</div>
+<p><button id="continue" type="button" hidden>繼續上次的進度</button> <button id="mute" type="button">靜音：關</button> <span id="stats"></span></p>
+<p>A / D 或方向鍵移動，空白鍵或 K 跳（空中可再跳一次），J 攻擊（連按三段；空中、蹲下、衝刺中各有不同招式），L 或左 Shift 衝刺（衝刺中不會受傷），門口與守燈人旁按 W 或上，R 重新開始，H 隱藏介面，M 靜音。手把：左搖桿移動，A 跳、X 攻擊、B 或 RB 衝刺。觸控螢幕會出現虛擬按鈕。</p>
+<p>需要支援 WebGPU 與 64 位元 WebAssembly 記憶體的瀏覽器（Chrome 133 以上或 Firefox 134 以上，桌面版）。</p>
+<p><a href="../index.html">Frontier</a> · <a href="credits.html">素材來源與授權（全部 CC0）</a> · <a href="font-LICENSE.txt">字型授權（Noto Sans TC，SIL OFL 1.1）</a></p>
+<pre id="log"></pre>
+<script type="module" src="./ember.js"></script>
+</body></html>

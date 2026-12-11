@@ -2,7 +2,7 @@
 
 The showcase sample for the Ludens engine: **Ludens Frontier**, a streamed world that plays in the browser (GitHub Pages).
 
-Agents and new contributors: start at [AGENT.md](AGENT.md) (run `bash scripts/deps.sh`, then the engine's feature index).
+Agents and new contributors: start at [AGENTS.md](AGENTS.md) (run `bash scripts/deps.sh`, then the engine's feature index).
 
 This repository is a *consumer* of the engine. The engine's game seam (`game/mode.mojo`, `GameMode`) is what this package
 runs games through; the engine supplies the game, this package decides the exports the page can call.

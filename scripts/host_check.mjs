@@ -10,9 +10,16 @@ const [chrome, url, prefix, timeoutS = '150'] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), 'host-check-'));
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
-  '--window-size=960,600', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  '--window-size=960,600', '--enable-logging=stderr', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
 setTimeout(() => { console.log('host_check: timed out'); done(1); }, Number(timeoutS) * 1000);
+// Chrome's own log lines about the GPU process or WebGPU, printed at the end (a lost device or a GPU watchdog shows here)
+const chromeLog = [];
+let chromeTail = '';
+proc.stderr.on('data', (d) => {
+  chromeTail += d; const lines = chromeTail.split('\n'); chromeTail = lines.pop();
+  for (const l of lines) if (/gpu|webgpu|dawn|watchdog|lost|swiftshader|vulkan/i.test(l)) chromeLog.push(`${Math.round(performance.now())} ms ${l.slice(0, 300)}`);
+});
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
 const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -23,12 +30,14 @@ ws.addEventListener('message', (e) => {
   const m = JSON.parse(e.data);
   if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result ?? m.error); pending.delete(m.id); }
   if (m.method === 'Runtime.consoleAPICalled') console.log('console:', m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 300));
+  if (m.method === 'Log.entryAdded') console.log(`log: ${Math.round(performance.now())} ms ${m.params.entry.level} ${m.params.entry.source} ${m.params.entry.text.slice(0, 300)}`);
   if (m.method === 'Runtime.exceptionThrown') { console.log('exception:', m.params.exceptionDetails.exception?.description); problems.push('page exception'); }
 });
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
+const js = async (expression) => { const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r?.exceptionDetails) console.log("page exception:", r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r?.result?.value; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await send('Runtime.enable');
+await send('Log.enable');
 await send('Page.enable');
 await send('Page.navigate', { url });
 const key = (type, code) => js(`window.dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', bubbles: true }))`);
@@ -45,8 +54,11 @@ function png(w, h, rgba) {
 // Ask the host for one captured frame and return its pixels (RGBA) as base64 with the size.
 const GRAB = `(async () => {
   const h = window.host, x = h.x, app = h.app, c = document.querySelector('canvas');
+  const before = x.playground_host_capture_state(app), f0 = h.frames, t0 = performance.now();
   x.playground_host_request_capture(app);
-  for (let i = 0; i < 900 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  let i = 0;
+  for (; performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  h.lastGrab = 'state before ' + before + ', ' + i + ' animation frames, ' + (h.frames - f0) + ' host frames';
   const p = x.playground_host_capture_ptr(app); if (p === 0n) return null;
   const pitch = x.playground_host_capture_pitch(app), w = c.width, hgt = c.height;
   const d = h.rt.bytes(p, pitch * hgt).slice();
@@ -54,9 +66,16 @@ const GRAB = `(async () => {
   let bin = ''; for (let i = 0; i < d.length; i += 8192) bin += String.fromCharCode(...d.subarray(i, i + 8192));
   return { w, h: hgt, pitch, b64: btoa(bin) };
 })()`;
+// Readback waits: how long each GPU readback took to come back, printed so a CI log shows a slow or stuck one
+// (2026-12-08: in 4 of 40 runs the first capture, the first B3 job and the C2 readback never came back in time).
+const waits = [];
+const waited = (name, t0) => { const ms = Math.round(performance.now() - t0); waits.push(`${name} ${ms} ms`); console.log(`readback wait ${name}: ${ms} ms`); };
 async function grab(name) {
+  const t0 = performance.now();
   const r = await js(GRAB);
-  if (!r) { problems.push(`${name}: capture never completed`); return null; }
+  waited(`capture ${name}`, t0);
+  console.log(`capture ${name}: ${await js('window.host.lastGrab')}`);
+  if (!r || !r.b64) { problems.push(`${name}: capture never completed`); return null; }
   const bytes = Buffer.from(r.b64, 'base64'); const rgba = new Uint8Array(r.w * r.h * 4);
   for (let y = 0; y < r.h; y++) for (let xx = 0; xx < r.w; xx++) {
     const o = y * r.pitch + xx * 4, q = (y * r.w + xx) * 4;
@@ -73,12 +92,30 @@ const differ = (a, b) => { let n = 0; for (let q = 0; q < a.length; q += 4) if (
 for (let i = 0; i < 240; i++) { if ((await js('window.host && window.host.frames')) > 10) break; await sleep(250); }
 console.log('frames', await js('window.host && window.host.frames'), 'error', await js('window.host && window.host.error'));
 need((await js('window.host && window.host.frames')) > 10, 'the Frontier page draws frames');
+console.log('WebGPU adapter:', await js('navigator.gpu.requestAdapter().then((a) => (a ? JSON.stringify({ vendor: a.info.vendor, architecture: a.info.architecture, device: a.info.device, description: a.info.description }) : "none"))'));
 // W2: the HUD's frame time is the page's measurement. One frame can measure 0 when it is faster than the clock's
 // resolution, so the check passes when any of 30 consecutive frames measures above 0.
 let frameMax = 0;
 for (let i = 0; i < 30; i++) { frameMax = Math.max(frameMax, await js('window.host.x.playground_host_frame_ms(window.host.app)')); await sleep(40); }
 need(frameMax > 0, `the HUD frame time is the page's measurement (W2: max over 30 frames ${frameMax.toFixed(3)} ms)`);
 const hub = await grab('hub');
+// A capture overtaken by a newer request is dropped, and the frame read is the one drawn for the newer request: request
+// one, let it start drawing, request again, and wait. The old protocol handed the first frame to the second reader and
+// left one capture in flight that nobody read (2026-12-09, 5 of 32 CI runs).
+const overtake = await js(`(async () => {
+  const h = window.host, x = h.x, app = h.app, d0 = x.playground_host_capture_dropped(app);
+  x.playground_host_request_capture(app);
+  for (let i = 0; i < 600 && x.playground_host_capture_state(app) !== 1; i++) await new Promise((r) => requestAnimationFrame(r));
+  const inFlight = x.playground_host_capture_state(app);
+  x.playground_host_request_capture(app);
+  const t0 = performance.now();
+  while (performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n) await new Promise((r) => requestAnimationFrame(r));
+  const got = x.playground_host_capture_ptr(app) !== 0n;
+  if (got) x.playground_host_capture_release(app);
+  return { inFlight, got, dropped: x.playground_host_capture_dropped(app) - d0 };
+})()`);
+need(overtake && overtake.inFlight === 1 && overtake.got && overtake.dropped === 1,
+  `capture: a request overtaken while in flight is dropped and the newer one is answered (${JSON.stringify(overtake)})`);
 await key('keydown', 'KeyW'); await key('keydown', 'KeyD');
 await sleep(2500);
 await key('keyup', 'KeyD'); await key('keyup', 'KeyW');
@@ -147,8 +184,10 @@ await js('window.host.x.playground_host_netview(window.host.app, 0, 0, 0, 0)');
 const b3Cases = [[1, 0], [1, 8], [1, 16], [1, 24], [1, 32], [2, 0], [2, 11], [2, 22]];
 for (const [which, frame] of b3Cases) {
   const name = which === 1 ? 'CesiumMan' : 'Fox';
+  if (frame === 0) console.log(`B3 ${name} starts with capture state ${await js('window.host.x.playground_host_capture_state(window.host.app)')}`);
   const started = await js(`window.host.x.playground_host_b3_start(window.host.app, ${which}, ${frame})`);
   let err = -1;
+  const t0 = performance.now();
   if (started === 0) {
     for (let i = 0; i < 400; i++) {
       err = await js('window.host.x.playground_host_b3_result(window.host.app)');
@@ -156,6 +195,7 @@ for (const [which, frame] of b3Cases) {
       await sleep(25);
     }
   }
+  waited(`B3 ${name} ${frame}`, t0);
   console.log(`B3 ${name} frame ${frame}: max |GPU - CPU| = ${err} m`);
   need(started === 0 && err >= 0 && err < 1e-3, `B3: ${name} frame ${frame}, every vertex GPU against CPU below 1e-3 m (max ${err} m)`);
 }
@@ -190,11 +230,14 @@ need(aoDiffer === 0, `W10: the GPU AO grid equals the CPU bake cell for cell (${
 const texStarted = await js('window.host.x.playground_host_texture_start(window.host.app)');
 need(texStarted === 0, 'C2: the texture readback starts once the wall is on the renderer');
 let texErr = -1;
+console.log(`C2 starts with capture state ${await js('window.host.x.playground_host_capture_state(window.host.app)')}`);
+const texT0 = performance.now();
 for (let i = 0; i < 400; i++) {
   texErr = await js('window.host.x.playground_host_texture_result(window.host.app)');
   if (texErr !== -1) break;
   await sleep(25);
 }
+waited('C2 texture', texT0);
 console.log(`wall texture readback: max channel difference from the converted levels = ${texErr}`);
 need(texErr === 0, `C2: the GPU's mip 0 and mip 4 of layer 1 equal the converted levels (max difference ${texErr})`);
 const pageError = await js('window.host.error');
@@ -215,7 +258,8 @@ need((await js('window.host.x.playground_host_crowd(window.host.app, 0)')) === 0
 const drawOnce = () => js(`(async () => {
   const h = window.host, x = h.x, app = h.app;
   x.playground_host_request_capture(app);
-  for (let i = 0; i < 2000 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+  const t0 = performance.now();
+  for (; performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n;) await new Promise((r) => requestAnimationFrame(r));
   const ok = x.playground_host_capture_ptr(app) !== 0n;
   if (ok) x.playground_host_capture_release(app);
   return ok;
@@ -242,5 +286,7 @@ const culled = await js('window.host.x.playground_host_crowd_culled(window.host.
 need(culled > 0, `crowd tiers: members outside the view are culled (${culled} counted)`);
 console.log(`crowd tiers: palette ${usedTiers} matrices for 2000 members; culled ${culled}`);
 await js('window.host.x.playground_host_crowd(window.host.app, 0)');
+for (const l of chromeLog.slice(0, 60)) console.log(`chrome: ${l}`);
+console.log(`readback waits: ${waits.join(', ')}; captures dropped as overtaken ${await js('window.host.x.playground_host_capture_dropped(window.host.app)')}`);
 console.log(problems.length ? `host-check: FAIL\n  ${problems.join('\n  ')}` : 'host-check: PASS');
 done(problems.length ? 1 : 0);

@@ -11,7 +11,7 @@ This package's code is MIT (see `LICENSE`). It builds against and ships parts of
 | wgpu-mojo (GPU) | Apache-2.0 | `deps.lock`: `wgpu-mojo` |
 | miniaudio-mojo (audio) | Apache-2.0 | `deps.lock`: `miniaudio-mojo` |
 
-The Apache-2.0 licence text is in each component's repository (`LICENSE`). A distributed build includes the notices those licences require.
+The Apache-2.0 licence text is in each component's repository (`LICENSE`). The page and the showcase ship `THIRD_PARTY_NOTICES.txt` (linked from both pages), written by the engine's `scripts/third_party.py`: these components, the musl libc subset that ludens-wasm-rt compiles into every module (MIT), miniaudio and the Noto Sans TC font. `build_page.sh` and `build_showcase.sh` fail if it is missing.
 
 ## Assets (listed in `assets/CREDITS.md`, generated from `assets/manifest.toml`)
 

@@ -21,9 +21,10 @@ example's CesiumMan bone map.
 | Characters, many | Quaternius packs (Ultimate Animated Character Pack, Universal Animation Library) | CC0 | no: web buttons only; optional manual download |
 | Motion capture | CMU Graphics Lab, `mocap.cs.cmu.edu/subjects/NN/NN_MM.amc` and `NN.asf` | free to copy, modify and redistribute (site statement) | yes |
 | Sound | OpenGameArt, "The Essential Retro Video Game Sound Effects Collection [512 sounds]" by Juhani Junkala, `opengameart.org/content/512-sound-effects-8-bit-style` (licence text in the archive's INFO.txt) | CC0 | yes (zip) |
+| 2D sprites (the four games of `docs/skill-games.md`) | OpenGameArt: Dungeon Crawl 32x32 tiles, Kenney's Platformer Art Complete Pack and Tower Defense (top-down), MadameBerry's Visual novel style characters, andersen's Lighthouse background (`opengameart.org/sites/default/files/...`; checked 2026-12-09) | CC0 | yes (zip or png) |
 | Fonts (none used; see Scope) | Google Fonts repo, `ofl/pressstart2p`, `ofl/silkscreen` (OFL.txt included) | SIL OFL 1.1 | yes |
 
-Not used: Kenney (403 from the build environment); Mixamo (Adobe terms do not allow redistribution).
+Not used: kenney.nl directly (403 from the build environment; the same packs are on OpenGameArt); Mixamo (Adobe terms do not allow redistribution).
 
 ## Rules
 

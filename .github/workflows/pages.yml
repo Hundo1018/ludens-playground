@@ -46,6 +46,13 @@ jobs:
       RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '3' || '1' }}
     steps:
       - uses: actions/checkout@v5
+      # The downloaded asset sources (build/assets/src): fetched once per manifest, not from opengameart.org and the
+      # CMU host on every run. fetch_assets.py checks each cached file's sha256 and fetches a wrong one again.
+      - uses: actions/cache@v4
+        with:
+          path: build/assets/src
+          key: assets-src-${{ hashFiles('assets/manifest.toml') }}
+          restore-keys: assets-src-
       - name: "Assets - manifest, licences and credits agree"
         run: python3 scripts/fetch_assets.py --check
       - uses: actions/checkout@v5
@@ -164,6 +171,15 @@ jobs:
           NATIVE=$(pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/showcase_native.mojo | tee /dev/stderr | sed -n 's/^showcase hash 600 frames seed 7: //p')
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/showcase_check.mjs \
             "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/showcase/index.html?offscreen" build/shots/showcase 900 "$NATIVE"
+      - name: "Four acceptance games: each loads its own atlas and draws; four styles differ in most pixels (scripts/games_check.mjs)"
+        run: |
+          pixi run --manifest-path engine/pixi.toml -e wasm node scripts/games_check.mjs \
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/games/" build/shots/games 900
+      - name: "Ember: assets load, 2D sprites over the lit 3D hall, every effect switch changes the picture, wasm64 hash equals native, the mix, save and load (scripts/ember_check.mjs)"
+        run: |
+          NATIVE=$(pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/ember_native.mojo | tee /dev/stderr | sed -n 's/^native ember hash //p')
+          pixi run --manifest-path engine/pixi.toml -e wasm node scripts/ember_check.mjs \
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/ember/index.html?offscreen" build/shots/ember 2400 "$NATIVE"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/page
@@ -175,6 +191,13 @@ jobs:
     if: github.event_name != 'schedule' || needs.fresh.outputs.run == 'true'
     steps:
       - uses: actions/checkout@v5
+      # The downloaded asset sources (build/assets/src): fetched once per manifest, not from opengameart.org and the
+      # CMU host on every run. fetch_assets.py checks each cached file's sha256 and fetches a wrong one again.
+      - uses: actions/cache@v4
+        with:
+          path: build/assets/src
+          key: assets-src-${{ hashFiles('assets/manifest.toml') }}
+          restore-keys: assets-src-
       - uses: actions/checkout@v5
         with:
           repository: Hundo1018/ludens-engine
@@ -203,6 +226,11 @@ jobs:
         run: |
           export VK_ICD_FILENAMES="$(ls $LVP_DIR/lvp_icd*.json | head -1)"
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_frontier_native.sh --require-gpu
+      - name: "Skill-routed games (#125, #131): roguelike, platformer, tower defense, visual novel, action roguelite"
+        run: |
+          for t in delve hop bastion lantern games_art ember; do
+            pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}_native.mojo
+          done
       - name: Native and wasm give the same numbers
         run: |
           HOST="$(pixi run --manifest-path engine/pixi.toml -e wasm python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')"

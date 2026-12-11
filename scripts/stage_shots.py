@@ -30,7 +30,7 @@ def capture(chrome: str, base: str, name: str, query: str, out: pathlib.Path) ->
     url = f"{base}?{query}"
     proc = subprocess.run(
         ["node", "scripts/capture_scene.mjs", chrome, url, str(out), "240"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
     print(proc.stdout.strip() or proc.stderr.strip())
     return proc.returncode == 0 and out.exists()

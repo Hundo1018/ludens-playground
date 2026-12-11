@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"$(git rev-parse --show-toplevel)\"/scripts/skill_hook.py", "timeout": 20 }
+        ]
+      }
+    ]
+  }
+}

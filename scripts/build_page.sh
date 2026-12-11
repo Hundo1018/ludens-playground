@@ -62,10 +62,17 @@ for f in CesiumMan.lcharacter Fox.lcharacter concrete_wall_003.ltexture rocks_gr
 cp build/deps/ludens-engine/shell/web/worklet.js "$OUT/"  # the engine's AudioWorklet ring player (W8)
 python3 scripts/write_index.py "$OUT/assets" "$OUT/assets/index.json"
 python3 scripts/write_credits_html.py assets/CREDITS.md "$OUT/credits.html"
+# the licenses of the code and font in the page (musl, the Ludens components, miniaudio, Noto Sans TC): the engine's script
+python3 build/deps/ludens-engine/scripts/third_party.py web "$OUT" --deps build/deps
+python3 build/deps/ludens-engine/scripts/third_party.py --built "$OUT"
 WGPU=build/deps/wgpu-mojo
 cp "$WGPU/web/webgpu_host.mjs" "$WGPU/web/webgpu_impl.mjs" "$WGPU/web/webgpu_runtime.mjs" "$WGPU/web/webgpu_layout.json" "$OUT/"
 cp "$WGPU/scripts/webgpu_enum_strings.json" "$OUT/"
 cp "$(python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')" "$OUT/host.mjs"
 # the visual showcase (scripts/build_showcase.sh) as build/page/showcase/
 bash scripts/build_showcase.sh && rm -rf "$OUT/showcase" && cp -r build/showcase "$OUT/showcase"
+# the four acceptance games (scripts/build_games.sh) as build/page/games/
+bash scripts/build_games.sh && rm -rf "$OUT/games" && cp -r build/games/site "$OUT/games"
+# Ember (scripts/build_ember.sh) as build/page/ember/
+bash scripts/build_ember.sh && rm -rf "$OUT/ember" && cp -r build/ember/site "$OUT/ember"
 echo "build_page: $OUT ($(ls "$OUT" | wc -l) files)"

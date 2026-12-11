@@ -37,7 +37,7 @@ LICENCE_TEXTS = {
 }
 REQUIRED = ("id", "kind", "url", "file", "sha256", "license", "author", "source_page")
 CMU_HTTP = "http://mocap.cs.cmu.edu/"
-KINDS = {"texture", "model", "character", "motion", "sound", "font", "text"}
+KINDS = {"texture", "model", "character", "motion", "sound", "font", "text", "sprite"}
 
 
 def load() -> list[dict]:
@@ -81,19 +81,32 @@ FETCH_ATTEMPTS = 4
 
 def fetch(entry: dict) -> pathlib.Path:
     """Download to a temporary file, then rename: an interrupted transfer never leaves a file that a later run would
-    take as complete. Retries with backoff (2, 4, 8 s): the CMU host failed name resolution once on the runner."""
+    take as complete. Retries with backoff (2, 4, 8 s): the CMU host failed name resolution once on the runner, and
+    opengameart.org ends large transfers early without an error (2026-12-10: three zips came back short with a
+    different sha256 in each CI job). A transfer shorter than its Content-Length, or with a sha256 other than the
+    manifest's, is retried like a failed one; a file already on disk (a cache) with the wrong sha256 is fetched again."""
     import time
     SRC.mkdir(parents=True, exist_ok=True)
     dest = SRC / entry["file"]
+    want = entry.get("sha256", "")
     if dest.exists():
-        return dest
+        if not want or sha256_of(dest) == want:
+            return dest
+        print(f"refetch {entry['id']}: the file on disk has another sha256")
+        dest.unlink()
     tmp = dest.with_name(dest.name + ".part")
     for attempt in range(1, FETCH_ATTEMPTS + 1):
         try:
             req = urllib.request.Request(entry["url"], headers={"User-Agent": "ludens-playground-assets"})
             with urllib.request.urlopen(req, timeout=120) as r, tmp.open("wb") as f:
+                length = r.headers.get("Content-Length")
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
+            size = tmp.stat().st_size
+            if length is not None and size != int(length):
+                raise ConnectionError(f"short transfer: {size} of {length} bytes")
+            if want and attempt < FETCH_ATTEMPTS and sha256_of(tmp) != want:
+                raise ConnectionError(f"sha256 differs from the manifest ({size} bytes)")
             tmp.replace(dest)
             return dest
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
