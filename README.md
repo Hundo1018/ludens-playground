@@ -42,6 +42,28 @@ is the point: the same numbers on both targets.
 ## Tests
 
     bash scripts/test_native.sh tests/frontier_world.mojo   # the streamed world: 26 checks
+    bash scripts/test_native.sh tests/loop_native.mojo      # arena and Frontier on the engine's loop: 7 checks
+    python3 scripts/loop_budget.py                          # the hub's CPU per display frame, native and wasm64
+
+## The engine's loop
+
+The arena and the Frontier run on the engine's loop (ludens-engine #126, its `docs/game-loop.md`): `ArenaMode` and
+`FrontierMode` return a 60 Hz `tick_dt` and split their frame into `begin_frame`, `fixed_tick` and `end_frame`; the
+world keeps the clock (`EmbedWorld.ticks_due`), so `step` (now `run_frame` over the same calls) and
+`FrameLoop.advance` give the same world hash as the games' own `update` on every frame (`tests/loop_native.mojo`: arena
+5627853123485776704 and Frontier 2790934331735926103 after 600 scripted frames on all three paths). On a 144 Hz display
+the interpolated camera moves in 288 of 288 walking frames (168 still without interpolation).
+
+The hub's CPU per display frame on the loop, the Frontier walking (`FrameLoop.advance` + interpolated `items` + `camera`;
+median of 3 s; world simulation only, not drawing, the town or the crowd; `scripts/loop_budget.py`, one 4-core machine):
+
+| display Hz | native, frame with a tick | native, median frame | wasm64, frame with a tick | wasm64, median frame | frame budget |
+|---:|---:|---:|---:|---:|---:|
+| 60 | 0.129 ms | 0.129 ms | 0.408 ms | 0.408 ms | 16.67 ms |
+| 144 | 0.130 ms | 0.007 ms | 0.192 ms | 0.017 ms | 6.94 ms |
+
+The page host (`app/host.mojo`) still calls `step` once a frame and draws the latest tick: the town, the crowd and the
+skinned figures are placed from the latest tick too, so interpolating only the world's items would move them apart.
 
 ## Status
 

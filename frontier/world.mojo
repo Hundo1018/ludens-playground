@@ -733,15 +733,28 @@ struct Frontier(Movable):
         self._camera()
 
     def update(mut self, intent: Intent, frame_dt: Float64) raises:
-        """One frame: the camera angles, then as many fixed ticks as `frame_dt` buys, then the camera."""
+        """One frame: the camera angles, then as many fixed ticks as `frame_dt` buys, then the camera. The same calls
+        the engine's loop makes through `FrontierMode` (ludens-engine #126)."""
+        self.begin_frame(intent)
+        var first = True
+        for _ in range(self.world.ticks_due(frame_dt)):
+            self.fixed_tick(intent, first and intent.jump)
+            first = False
+        self.end_frame()
+
+    def begin_frame(mut self, intent: Intent) raises:
+        """The part of a frame that does not wait for a tick: the camera angles, and the restart key (a teleport)."""
         self.yaw -= intent.look_dx * 0.006
         self.pitch = min(Real(1.2), max(Real(0.1), self.pitch + intent.look_dy * 0.004))
         if intent.restart:
             self.teleport(0.0, 0.0)
-        var first = True
-        for _ in range(self.world.ticks_due(frame_dt)):
-            self._tick(intent, first and intent.jump)
-            first = False
+
+    def fixed_tick(mut self, intent: Intent, jump: Bool) raises:
+        """One fixed tick; `jump` is the jump key for this tick (the first tick of a frame, or a latched press)."""
+        self._tick(intent, jump)
+
+    def end_frame(mut self) raises:
+        """After a frame's ticks: the camera follows the player."""
         self._camera()
 
     def _build_camp(mut self) raises:
