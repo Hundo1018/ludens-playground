@@ -2,13 +2,18 @@
 
 It runs on the engine's loop (ludens-engine #126, `game/loop.mojo`) like `arena/arena_mode.mojo`: a 60 Hz `tick_dt`,
 the world keeps the clock, `step` is `run_frame` over the same calls, and a restart (a teleport) is `snapped` so the
-loop does not interpolate across it."""
+loop does not interpolate across it. Before each tick it keeps the player's position and the knocked-down figure's body
+poses (`pre_player`, `pre_rag_pos`, `pre_rag_rot`): after a frame they hold the state before the frame's last tick, the
+same instant as `FrameLoop.prev`, so the web host draws the skinned player and figure between those two ticks with the
+loop's `alpha`. They are read for drawing only and are not part of the world's state or hash."""
 from game.draw_item import DrawItem
 from frontier.world import Frontier
 from frontier.hud import build_frontier_hud
 from game.intent import Intent
 from game.loop import run_frame
 from game.mode import GameMode
+from geometry.quat import Quat
+from geometry.vec import Vec3
 from procedural.camera_math import CameraPose
 from ui.draw import DrawList
 
@@ -18,12 +23,18 @@ struct FrontierMode(GameMode):
     var hud_extra: List[String]  # lines the host adds to the status box (ludens-engine#72), e.g. a renderer setting
     var first: Bool  # the next tick is the first of its frame: the only one that sees this frame's jump key
     var snap: Bool  # the player teleported this frame: do not interpolate across it
+    var pre_player: Vec3  # the player's position before the latest tick (drawing only)
+    var pre_rag_pos: List[Vec3]  # the knocked-down figure's bodies before the latest tick (drawing only)
+    var pre_rag_rot: List[Quat]
 
     def __init__(out self) raises:
         self.world = Frontier()
         self.hud_extra = List[String]()
         self.first = True
         self.snap = False
+        self.pre_player = Vec3(0.0, 0.0, 0.0, 0.0)
+        self.pre_rag_pos = List[Vec3]()
+        self.pre_rag_rot = List[Quat]()
 
     @staticmethod
     def create() raises -> Self:
@@ -34,6 +45,9 @@ struct FrontierMode(GameMode):
         self.hud_extra = move.hud_extra^
         self.first = move.first
         self.snap = move.snap
+        self.pre_player = move.pre_player
+        self.pre_rag_pos = move.pre_rag_pos^
+        self.pre_rag_rot = move.pre_rag_rot^
 
     def step(mut self, intent: Intent, frame_dt: Float64) raises:
         _ = run_frame(self, intent, frame_dt)
@@ -56,6 +70,13 @@ struct FrontierMode(GameMode):
         return Float64(self.world.world.acc / self.world.world.dt)
 
     def fixed_tick(mut self, intent: Intent) raises:
+        self.pre_player = self.world.player_pos()
+        self.pre_rag_pos.clear()
+        self.pre_rag_rot.clear()
+        for h in self.world.rag.bodies:
+            var st = self.world.world.state(h)
+            self.pre_rag_pos.append(st.pos)
+            self.pre_rag_rot.append(st.rot)
         self.world.fixed_tick(intent, self.first and intent.jump)
         self.first = False
 

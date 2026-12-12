@@ -39,6 +39,8 @@ from crowd import CrowdState, CrowdRow, positions_hash
 from town import Town, RESIDENTS, CONTACT_R
 from geometry.mat import Mat4, transform_point4
 from game.draw_item import DrawItem
+from game.loop import FrameLoop, blend_item
+from std.time import perf_counter_ns
 from wgpu import WGPUTextureAspect
 from wgpu import WGPUExtent3D, WGPUOrigin3D, WGPUTexelCopyBufferInfo, WGPUTexelCopyBufferLayout, WGPUTexelCopyTextureInfo
 from wgpu.buffer import Buffer
@@ -183,6 +185,13 @@ struct Host(Movable):
     var net_on: Bool  # the markers are drawn while on
     var fracnet: Optional[FractureNetResult]  # C: the last fracture replication run; its server and client 0 walls are drawn
     var net_frame: Int  # the frame counter that steps through the run, one run frame per draw
+    # ludens-engine#126 on the page: the engine's loop runs the world's 60 Hz ticks, and everything drawn (camera, scene,
+    # player, knocked-down figure, town, crowd) is drawn between the last two ticks with the loop's alpha
+    var loop: FrameLoop
+    var crowd_due: Int  # ticks the step-7 crowd owes (it steps when drawn, one 1/60 s step per world tick)
+    var town_prev: List[Vec3]  # the town's positions before its latest step
+    var crowd_prev: List[CrowdRow]  # the crowd's rows before its latest step
+    var drawn: List[Float64]  # the last draw: camera xyz, player feet xyz, interpolation ns, alpha, ticks, advance ns
 
     def __init__(out self, selector: String, width: UInt32, height: UInt32) raises:
         self.boot = GPUBoot("playground")
@@ -277,6 +286,13 @@ struct Host(Movable):
         self.net_on = False
         self.fracnet = None
         self.net_frame = 0
+        self.loop = FrameLoop()
+        self.crowd_due = 0
+        self.town_prev = List[Vec3]()
+        self.crowd_prev = List[CrowdRow]()
+        self.drawn = List[Float64]()
+        for _ in range(DRAWN_N):
+            self.drawn.append(0.0)
 
     def __init__(out self, *, deinit move: Self):
         self.boot = move.boot^
@@ -369,11 +385,28 @@ struct Host(Movable):
         self.net_on = move.net_on
         self.fracnet = move.fracnet^
         self.net_frame = move.net_frame
+        self.loop = move.loop^
+        self.crowd_due = move.crowd_due
+        self.town_prev = move.town_prev^
+        self.crowd_prev = move.crowd_prev^
+        self.drawn = move.drawn^
 
     def _draw(mut self, target: WGPUTextureHandle, format: UInt32) raises:
         var aspect = Float32(self.width) / Float32(self.height)
         var m = self.world.take()
-        var view = View(m.camera(), Real(aspect))
+        # #126: the player and the camera drawn alpha of the way from the tick before the latest one. The camera keeps
+        # its offset to the drawn player (its rotation is the current one), so the two never part.
+        var ti = perf_counter_ns()
+        var lerp_on = self.loop.has_prev and self.loop.alpha < 1.0
+        var a = Real(self.loop.alpha)
+        var p_now = m.world.player_pos()
+        var p_draw = p_now
+        if lerp_on:
+            p_draw = m.pre_player + (p_now - m.pre_player) * a
+        var cam = m.camera()
+        cam.position = cam.position - (p_now - p_draw)
+        var interp_ns = perf_counter_ns() - ti
+        var view = View(cam, Real(aspect))
         if self.game_format != format:  # the pipelines are built for one target format
             self.hud = None
             self.renderer = None
@@ -389,7 +422,7 @@ struct Host(Movable):
         self.renderer.value().set_atmosphere(self.boot.device(), Vec3(Real(SKY_TOP_R), Real(SKY_TOP_G), Real(SKY_TOP_B), Real(0.0)),
             Vec3(Real(SKY_HOR_R), Real(SKY_HOR_G), Real(SKY_HOR_B), Real(0.0)), Float32(FOG_DENSITY), Float32(EXPOSURE), self.atmo_on, self.atmo_on, Float32(SKY_CURVE))
         if self.atmo_on or self.skymark:
-            var eye = m.camera().position
+            var eye = cam.position
             var sky = DrawItem(1, eye, 0.0, 0.0, 0.0, 1.0, Vec3(Real(SKY_RADIUS), Real(SKY_RADIUS), Real(SKY_RADIUS), Real(0.0)),
                                Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), -1, -1, 3, 0)
             self.renderer.value().push(sky^)
@@ -405,7 +438,12 @@ struct Host(Movable):
             else:
                 self.renderer.value().meshes.update_dynamic(m.world.flag_mesh, fp.copy(), vertex_normals(fp, self.flag_idx))
         var first = len(self.renderer.value().items)
-        for it in m.scene():
+        var items = m.scene()
+        ti = perf_counter_ns()
+        if lerp_on:
+            items = _blend_scene(self.loop.prev, items^, self.loop.alpha)
+        interp_ns += perf_counter_ns() - ti
+        for it in items:
             self.renderer.value().push(it.copy())  # every scene item carries its texture layer (frontier/world.mojo)
         var shadow_items = List[DrawItem]()
         for k in range(first, len(self.renderer.value().items)):
@@ -419,12 +457,27 @@ struct Host(Movable):
         self.rag_rest = List[Mat4]()
         self.rag_now = List[Mat4]()
         m.world.rag_boxes = not (self.cesium and self.guard_down > 0)
+        ti = perf_counter_ns()
+        var rag_lerp = lerp_on and len(m.pre_rag_pos) == len(m.world.rag.bodies)
         for i in range(len(m.world.rag.bodies)):
             self.rag_rest.append(pose_mat(m.world.rag.rest_pos[i], m.world.rag.rest_rot[i]))
             var st = m.world.world.state(m.world.rag.bodies[i])
-            self.rag_now.append(pose_mat(st.pos, st.rot))
-        var cview = View(m.camera(), Real(Float64(self.width) / Float64(self.height)))  # the crowd's visible set (W11 LOD)
-        self._characters(m.world.player_pos(), m.world.player_vel(), cview)  # read while the world is held here, not inside _characters
+            if rag_lerp:
+                self.rag_now.append(pose_mat(m.pre_rag_pos[i] + (st.pos - m.pre_rag_pos[i]) * a, _nlerp(m.pre_rag_rot[i], st.rot, a)))
+            else:
+                self.rag_now.append(pose_mat(st.pos, st.rot))
+        interp_ns += perf_counter_ns() - ti
+        var cview = View(cam, Real(Float64(self.width) / Float64(self.height)))  # the crowd's visible set (W11 LOD)
+        interp_ns += self._characters(p_draw, m.world.player_vel(), cview, lerp_on)  # read while the world is held here, not inside _characters
+        self.drawn[DRAWN_CAM_X] = Float64(cam.position[0])
+        self.drawn[DRAWN_CAM_Y] = Float64(cam.position[1])
+        self.drawn[DRAWN_CAM_Z] = Float64(cam.position[2])
+        self.drawn[DRAWN_PLAYER_X] = Float64(p_draw[0])
+        self.drawn[DRAWN_PLAYER_Y] = Float64(p_draw[1])
+        self.drawn[DRAWN_PLAYER_Z] = Float64(p_draw[2])
+        self.drawn[DRAWN_INTERP_NS] = Float64(interp_ns)
+        self.drawn[DRAWN_ALPHA] = self.loop.alpha
+        self.drawn[DRAWN_TICKS] = Float64(self.loop.ticks)
         self.hud.value().set(m.hud(Float32(self.width), Float32(self.height), self.frame_ms), Float32(self.width), Float32(self.height))
         # the sun's depth pass, then the arena pass samples its shadow map (the factor is 1.0 with ?noshadow)
         var light = _light_vp()
@@ -565,11 +618,14 @@ struct Host(Movable):
         self.ao_source = 2
         self.ao_done = True
 
-    def _characters(mut self, player: Vec3, vel: Vec3, view: View) raises:
+    def _characters(mut self, player: Vec3, vel: Vec3, view: View, lerp_on: Bool) raises -> Int:
         """Each frame: the two characters' palettes (one clip sampled at the clock, the rest pose's ancestors applied),
-        their skinned draw items, and the palette buffer the renderer reads."""
+        their skinned draw items, and the palette buffer the renderer reads. `player` is the drawn (interpolated) player;
+        with `lerp_on` the crowd and the town are drawn between their last two steps too. Returns the ns spent
+        interpolating them."""
+        var interp_ns: Int = 0
         if not self.placed:
-            return
+            return interp_ns
         var c = self.cesium.value().copy()
         var f = self.fox.value().copy()
         var cesium_mat = 1  # V1: CesiumMan's own texture (white until it is uploaded: the engine's layer fallback)
@@ -602,9 +658,22 @@ struct Host(Movable):
                 crowd_rows = self.ext_rows.copy()
             else:
                 var cs = self.crowd.take()
-                cs.step(Real(1.0 / 60.0))
+                # one 1/60 s step per world tick since the last draw (it stepped once a draw before)
+                var due = self.crowd_due
+                self.crowd_due = 0
+                for i in range(due):
+                    if i == due - 1:
+                        self.crowd_prev = cs.positions()
+                    cs.step(Real(1.0 / 60.0))
                 crowd_rows = cs.positions()
                 self.crowd = cs^
+                var ti = perf_counter_ns()
+                if lerp_on and len(self.crowd_prev) == len(crowd_rows):
+                    var a = Float64(self.loop.alpha)
+                    for k in range(len(crowd_rows)):
+                        crowd_rows[k].x = self.crowd_prev[k].x + (crowd_rows[k].x - self.crowd_prev[k].x) * Real(a)
+                        crowd_rows[k].z = self.crowd_prev[k].z + (crowd_rows[k].z - self.crowd_prev[k].z) * Real(a)
+                interp_ns += perf_counter_ns() - ti
             # Tiers (reference baseline A, after AC Unity's crowd: 40 full AIs, 120 high-res models, the rest low-res). The
             # visible members are ordered by whole metres to the eye (a counting sort over HIST_BINS one-metre bins, O(n)).
             # The nearest NEAR_TIER and the next MID_TIER get their own pose at their own clip phase; the rest are far and
@@ -704,7 +773,14 @@ struct Host(Movable):
                     var fr = (Int(self.clock * Float64(c.fps)) + 7 * k) % c.frames
                     pal.extend(pose_palette_frame(c, fr))
                     town_yaw.append(0.0)
-                town_rows.append(tn.crowd.pos[k])
+                var ti = perf_counter_ns()
+                var tp = tn.crowd.pos[k]
+                if lerp_on and len(self.town_prev) == len(tn.crowd.pos):
+                    var d = tp - self.town_prev[k]
+                    if d[0] * d[0] + d[2] * d[2] < Real(SNAP_M2):  # a resident that jumped (a respawn) is drawn where it is
+                        tp = self.town_prev[k] + d * Real(self.loop.alpha)
+                town_rows.append(tp)
+                interp_ns += perf_counter_ns() - ti
             self.town = tn^
         # V5: the knocked-down guard: CesiumMan on the figure's nine bodies, in world space (the item sits at the origin)
         if self.guard_down > 0 and len(self.rag_now) == 6 and len(pal) // 16 + c.joint_count <= PALETTE_MATRICES:
@@ -820,6 +896,7 @@ struct Host(Movable):
                 Vec3(Real(0.8), Real(1.0), Real(0.8), Real(0.0)) if side == 0 else Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
                 self.skin_cesium, ik_bases[side], cesium_mat, LAYER_CESIUM,
             ))
+        return interp_ns
 
     def _capture(mut self, format: UInt32) raises:
         if self.capture_requested > self.capture_issued and not self.capture_req:
@@ -852,8 +929,15 @@ struct Host(Movable):
         self.clock += min(dt, 0.1)
         var intent = self.controls.poll(read_frame(self.input))
         var m = self.world.take()
-        m.step(intent, min(dt, 0.1))
-        self._town_step(m)
+        var t0 = perf_counter_ns()
+        var n = self.loop.advance(m, intent, min(dt, 0.1))
+        self.drawn[DRAWN_ADVANCE_NS] = Float64(perf_counter_ns() - t0)
+        # the town steps with the world's ticks (it stepped once a frame before, 2.4 times too fast at 144 Hz)
+        for i in range(n):
+            if i == n - 1 and self.town:
+                self.town_prev = self.town.value().crowd.pos.copy()
+            self._town_step(m)
+        self.crowd_due = min(self.crowd_due + n, 8)
         self.world = m^
         self._audio_goals()
         var rc = self._frame_draw()
@@ -871,6 +955,7 @@ struct Host(Movable):
         if self.reset_player:
             self.reset_player = False
             m.world.teleport(0.0, 0.0)
+            self.loop.has_prev = False  # a teleport is drawn where it lands, not slid to
         if self.knock_pending:
             self.knock_pending = False
             # A2: the figure's bodies are fitted to CesiumMan's mesh in its standing pose (the slow walk, frame 0), once
@@ -979,6 +1064,56 @@ comptime NEAR_TIER = 40  # crowd tiers (reference baseline A): own pose, nearest
 comptime MID_TIER = 120  # own pose, next nearest
 comptime TABLE_FRAMES = 16  # far members share this many poses of the walk clip
 comptime HIST_BINS = 64  # one-metre distance bins for the tier ordering; farther than 63 m falls in the last
+# #126: the last draw's numbers (playground_host_drawn)
+comptime DRAWN_CAM_X = 0
+comptime DRAWN_CAM_Y = 1
+comptime DRAWN_CAM_Z = 2
+comptime DRAWN_PLAYER_X = 3
+comptime DRAWN_PLAYER_Y = 4
+comptime DRAWN_PLAYER_Z = 5
+comptime DRAWN_INTERP_NS = 6  # ns spent interpolating in the draw (scene items, player, camera, figure, town, crowd)
+comptime DRAWN_ALPHA = 7
+comptime DRAWN_TICKS = 8  # world ticks the frame ran
+comptime DRAWN_ADVANCE_NS = 9  # ns in FrameLoop.advance (the ticks, and with interpolation the scene kept before the last)
+comptime DRAWN_N = 10
+comptime SNAP_M2 = 4.0  # an item or resident that moved more than 2 m in one tick is drawn where it is (it was placed)
+
+
+def _nlerp(a: Quat, b: Quat, t: Real) -> Quat:
+    """Rotation `t` of the way from `a` to `b`, the short way round (normalised lerp)."""
+    var s = Real(1.0)
+    if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < Real(0.0):
+        s = Real(-1.0)
+    var x = a.x + (b.x * s - a.x) * t
+    var y = a.y + (b.y * s - a.y) * t
+    var z = a.z + (b.z * s - a.z) * t
+    var w = a.w + (b.w * s - a.w) * t
+    var n = sqrt(x * x + y * y + z * z + w * w)
+    if n < Real(1e-12):
+        return b
+    return Quat(x / n, y / n, z / n, w / n)
+
+
+def _blend_scene(prev: List[DrawItem], var cur: List[DrawItem], alpha: Float64) -> List[DrawItem]:
+    """The Frontier's items `alpha` of the way from the scene before the latest tick (`FrameLoop.prev`). The Frontier culls
+    by the camera, so the same index can hold another item on the next tick: an item is blended only when the previous
+    one at its index has the same kind, mesh and size and lies within 2 m (`FrameLoop.items` checks kind and mesh only).
+    A static item has the same position in both, so the blend leaves it where it is."""
+    var n = min(len(prev), len(cur))
+    for i in range(n):
+        ref a = prev[i]
+        ref b = cur[i]
+        if a.kind != b.kind or a.mesh_id != b.mesh_id:
+            continue
+        if a.half[0] != b.half[0] or a.half[1] != b.half[1] or a.half[2] != b.half[2]:
+            continue
+        var d = b.pos - a.pos
+        var d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+        if d2 == Real(0.0) and a.qx == b.qx and a.qy == b.qy and a.qz == b.qz and a.qw == b.qw:
+            continue  # did not move
+        if d2 < Real(SNAP_M2):
+            cur[i] = blend_item(a, b, alpha)
+    return cur^
 
 
 def _host(handle: UInt64) -> Pointer[Host, MutUntrackedOrigin]:
@@ -1468,6 +1603,7 @@ def playground_host_frontier_teleport(app: UInt64, x: Int32, z: Int32) abi("C") 
     try:
         m.world.teleport(Real(Float64(x)), Real(Float64(z)))
         h[].world = m^
+        h[].loop.has_prev = False  # #126: drawn where it lands, not slid to
         return 0
     except e:
         print("playground_host_frontier_teleport:", e)
@@ -1542,6 +1678,27 @@ def playground_host_town_on_screen(app: UInt64) abi("C") -> Int32:
             n += 1
     h[].town = tn^
     return n
+
+
+@export
+def playground_host_interpolate(app: UInt64, on: Int32) abi("C") -> Int32:
+    """#126: on=1 (default) draws between the last two world ticks with the loop's alpha; on=0 draws the latest tick as
+    it is (the page before #126 on the web host), for the comparison in scripts/interp_check.mjs. Returns the setting."""
+    var h = _host(app)
+    h[].loop.interpolate = on != 0
+    if on == 0:
+        h[].loop.has_prev = False
+    return on
+
+
+@export
+def playground_host_drawn(app: UInt64, which: Int32) abi("C") -> Float64:
+    """#126: the last draw: 0..2 camera xyz, 3..5 the player's drawn feet xyz, 6 ns spent interpolating, 7 alpha, 8 world
+    ticks the frame ran, 9 ns in the loop's advance. 0 for another index."""
+    var h = _host(app)
+    if which < 0 or Int(which) >= len(h[].drawn):
+        return 0.0
+    return h[].drawn[Int(which)]
 
 
 @export
