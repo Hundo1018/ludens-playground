@@ -62,8 +62,26 @@ median of 3 s; world simulation only, not drawing, the town or the crowd; `scrip
 | 60 | 0.129 ms | 0.129 ms | 0.408 ms | 0.408 ms | 16.67 ms |
 | 144 | 0.130 ms | 0.007 ms | 0.192 ms | 0.017 ms | 6.94 ms |
 
-The page host (`app/host.mojo`) still calls `step` once a frame and draws the latest tick: the town, the crowd and the
-skinned figures are placed from the latest tick too, so interpolating only the world's items would move them apart.
+The page host (`app/host.mojo`) runs the world through `FrameLoop.advance` and draws everything between the last two
+ticks with the loop's `alpha`: the Frontier's items (blended only when the item at the same index has the same kind,
+mesh and size and moved less than 2 m, because the Frontier culls by the camera), the player (from
+`FrontierMode.pre_player`, kept before each tick), the knocked-down figure's bodies, the town and the step-7 crowd. The
+camera keeps its offset to the drawn player, so the two never part. The town steps once per world tick and the crowd
+one step per tick since its last draw (before, both stepped once a frame: 2.4 times too fast at 144 Hz). A teleport
+(fast travel, the guard's reset, R) is drawn where it lands. The worker's crowd (`?crowdworker`) and the skinned poses
+are not interpolated. `?nointerp` draws the latest tick as it is; `?fixeddt=<hz>` advances every frame by 1/hz s.
+
+`scripts/interp_check.mjs` (headless Chrome, SwiftShader, `?offscreen&bench&fixeddt=144`, W held, 300 frames per
+case, 2026-12-12, 4-core container):
+
+| crowd | frames the camera or player did not move, interpolation off | on | ns interpolating per frame, mean (on) |
+|---:|---:|---:|---:|
+| 0 | 175 of 300 | 0 of 300 | 18,000 |
+| 100 | 175 of 300 | 0 of 300 | 16,000 |
+| 2,000 | 175 of 300 | 0 of 300 | 27,667 and 100,667 (two runs) |
+
+The page's clock has 100 µs steps (it is not cross-origin isolated), so the median is 0 and the means are counts of
+frames that crossed a step: read them as below 0.1 ms a frame, against a 6.94 ms frame at 144 Hz.
 
 ## Status
 
