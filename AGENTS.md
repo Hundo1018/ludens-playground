@@ -70,4 +70,7 @@ Builds and browser checks longer than 10 minutes go to CI: push the branch and r
 - A new doc in `docs/` must be named in this file or `README.md` (`scripts/check_docs.py`).
 - Commits: Conventional Commits (`feat(frontier): ...`, `docs: ...`), checked by `.githooks/commit-msg` after
   `git config core.hooksPath .githooks`. Branches: `feature/<issue>-<topic>`.
+- 2D and 3D are one program over a dimension parameter (project goal, 2026-12-12): every entity has its own dimension
+  and can be lowered or raised by one at run time. ludens-engine issue #343 and ludens-core issue #194 have the rules.
+  A game here does not write its own 2D or 3D variant of something; a missing piece is an engine or core issue.
 - Engine changes go to ludens-engine (or ludens-core), then the pin in `deps.lock` moves; do not patch `build/deps/`.
