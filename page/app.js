@@ -217,6 +217,8 @@ async function boot() {
   if (params.has("notex")) x.playground_host_notex(app, 1); // debug: an untextured comparison frame
   if (params.has("bench")) x.playground_host_bench_draw(app, 1); // step 7 timing: draw every frame into the target
   if (params.has("crowd")) x.playground_host_crowd(app, Number(params.get("crowd"))); // step 7 measurement
+  // ludens-engine#126: the world's ticks are drawn interpolated; ?nointerp draws the latest tick as it is (comparison)
+  if (params.has("nointerp")) x.playground_host_interpolate(app, 0);
   // W11: ?crowdworker takes the crowd's stepping off the page: a Worker (crowd.worker.mjs, crowd/crowd.wasm) steps it and
   // the page draws the rows it sends back. Without it the page steps the crowd itself.
   if (params.has("crowd") && params.has("crowdworker")) await startCrowdWorker(rt, x, app, Number(params.get("crowd")));  // the HUD's netcode check (step 8): the lossy session (latency 4, jitter 3, 10 % loss) on the page's wasm, shown as
@@ -261,9 +263,14 @@ async function boot() {
   addEventListener("blur", () => x.playground_host_release_input(app));
 
   let last = performance.now();
+  // ?fixeddt=<hz>: every frame advances 1/hz s whatever the real frame time, so a check sees a 144 Hz display's ticks
+  // and alphas on any machine (scripts/interp_check.mjs). ?drawnlog keeps each frame's drawn camera and player,
+  // interpolation cost, alpha and ticks (playground_host_drawn) in window.host.drawn, up to 4000 frames.
+  const fixedDt = params.has("fixeddt") ? 1 / Number(params.get("fixeddt")) : 0;
+  if (params.has("drawnlog")) stats.drawn = [];
   const frame = (now) => {
     try {
-      const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
+      const dt = fixedDt > 0 ? fixedDt : Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
       const t0 = performance.now();
       crowdWorkerFrame();
       const r = x.playground_host_frame(app, dt);
@@ -271,6 +278,11 @@ async function boot() {
       x.playground_host_set_frame_ms(app, stats.frameMs);
       if (r < 0) throw new Error("playground_host_frame returned " + r);
       if (r === 1) stats.frames++;
+      if (stats.drawn && r === 1 && stats.drawn.length < 4000) {
+        const row = [];
+        for (let i = 0; i < 10; i++) row.push(x.playground_host_drawn(app, i));
+        stats.drawn.push(row);
+      }
       // ?at=x,z: a visual check (plan stage checks) moves the player to a point once, after ten frames
       if (atPoint && stats.frames === 10) x.playground_host_frontier_teleport(app, atPoint[0], atPoint[1]);
       requestAnimationFrame(frame);
