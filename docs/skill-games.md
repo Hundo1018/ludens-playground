@@ -93,7 +93,7 @@ camera and most of the game-feel rows.
 | enemy ai state machine boss patterns | gamedev/game-ai | 644 B | 6 / 1 / 1 | `procedural.fsm` per enemy, three kinds and the seraph's two phases |
 | save system profile meta progression | gamedev/save-systems | 559 B | 5 / 1 / 0 | `gameplay.save` sections; the page keeps the bytes in `localStorage` |
 | dialogue system npc branching choices | gamedev/dialogue-systems, gamedev/game-ai | 1,484 B | 13 / 2 / 2 | `ember/keeper.mojo`: `game.dialogue_text.parse`, `gameplay.dialogue`, `gameplay.flow.Flags`, checked by `check_dialogue` |
-| audio design sound effects music mixing spatial | gamedev/audio-design | 1,464 B | 10 / 3 / 1 | `ember/sound.mojo` (`game.cue` events with pitch and gain ranges), the host's `Mixer`: two buses, ducking, reverb, positioned voices, five streamed tracks |
+| audio design sound effects music mixing spatial | gamedev/audio-design | 1,464 B | 10 / 3 / 1 | `ember/sound.mojo` (`game.cue` events with pitch and gain ranges), the host's `Mixer`: two buses, ducking, reverb, positioned voices, three streamed tracks and a four-layer loop for the fight rooms whose layers follow the fight (`Ember.intensity`, the engine's `Music`, each change on the next bar line) |
 | shader post processing bloom lighting | gamedev/shader-programming, cloudai/threejs-lighting, cloudai/threejs-postprocessing | 14,736 B | 22 / 5 / 3 | `app/ember_host.mojo`: shadow pass, 16 point lights, volumetric fog, bloom, a grading LUT, the game's own `Style` stage |
 | pixel art sprites atlas game assets | gamedev/create-game-assets | 1,901 B | 9 / 6 / 3 | `scripts/ember_art.py` (one `.latlas`, 86 frames), `game.sprites`, `game.lights2d` |
 | camera follow look-ahead room bounds | gamedev/camera-systems | 1,277 B | 9 / 4 / 0 | `game.camera2d.Camera2D` (dead zone, look-ahead, room bounds) drives the 3D camera |
@@ -116,8 +116,19 @@ How it is put together:
 - The HUD and the keeper's lines are Traditional Chinese (Noto Sans CJK subset, as the Frontier page).
 
 Assets, all CC0 (`assets/manifest.toml`): Gothicvania Church by Luis Zuno (characters, enemies, the column), 5
-Action Chiptunes by Juhani Junkala (music), 512 Sound Effects by Juhani Junkala (28 clips), RPG Sound Pack by
-artisticdude (13 clips).
+Action Chiptunes by Juhani Junkala (the altar, boss and ending music), Glitch Stairs by inthepixel (the loops behind the
+fight rooms' layered music), 512 Sound Effects by Juhani Junkala (28 clips), RPG Sound Pack by artisticdude (13 clips).
+
+Layered music (#131, 2026-12-14). Until then the "layered music" of the issue was five tracks switched by room. Now the
+fight rooms play one loop of four layers (chords, drums and bass, melody, flute; eight bars at 100 BPM, 846,336 frames
+each, FLAC so the layers stay sample-aligned) through the engine's `Music`. `Ember.intensity` gives the fight level:
+0 no enemy alive, 1 enemies alive and none fighting, 2 one or two fighting, 3 three or more, or any fighting at one
+heart. Level 0 sounds the chords alone, each level adds one layer, and the deeper rooms never go under level 1. A change
+waits for the next bar line (2.4 s). Measured: `tests/ember_native.mojo`, the bot's 3,600-tick run spends 1,393 / 162 /
+1,358 / 687 ticks at levels 0 to 3 with 22 changes; `scripts/ember_check.mjs` on SwiftShader, 60 samples every 30 ticks:
+55 on the loop, four different sets of layers (1, 2, 3 and 4 layers), after a level holds for seven samples the
+layers match it in 18 of 18, and the music applied 15 bar-quantized changes. The full four-layer mix measures rms 0.335
+(the streamed tracks 0.23 to 0.34), the chords alone 0.129.
 
 ### Measured
 

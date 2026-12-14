@@ -25,7 +25,10 @@ those as engine gaps. Build: scripts/build_ember.sh; check: scripts/ember_check.
 from ember.mode import EmberMode
 from ember.level import RUN_ROOMS
 from ember.stage import StageLight, TEX_LAYERS
-from ember.sound import cue_names, audio_events, track_name, TRACK_COUNT
+from ember.sound import (
+    cue_names, audio_events, track_name, TRACK_COUNT, track_streamed, layer_name, layer_mask, layer_level, LAYER_COUNT,
+    LAYER_BEATS_PER_BAR, LAYER_BARS,
+)
 from game.camera_view import View
 from game.controls import Controls
 from game.draw_item import DrawItem, MAT_SKY
@@ -40,7 +43,9 @@ from app.audio_event import parse_events
 from app.audio_space import ReverbParams
 from app.controls import InputTimes, pointer_state, read_frame
 from app.lights import PointLight, sky_environment, sun_shadow_vp
+from app.audio_stream import AudioStream
 from app.mixer import Mixer, BUS_MUSIC, BUS_SFX
+from app.music import MusicTrack
 from app.particle_pass import ParticlePass
 from app.post import ThenPost, Stage, Style
 from app.post_fx import Bloom, Grade, graded_lut
@@ -150,6 +155,9 @@ struct Host(Movable):
     var tracks: List[Int]  # stream ids by track, -1 until loaded
     var track: Int  # the track playing, -1 none
     var track_gain: Float32
+    var layers: List[List[Float32]]  # the layered loop's PCM (stereo, the mixer's rate) by layer, empty until loaded
+    var music_id: Int  # the layered loop's track in the mixer's Music, -1 until every layer is loaded
+    var leaving: Bool  # the layered loop is being let out: every layer off at the next bar, then the next track
     var played: Int
     var dropped: Int
     var rendered: Int
@@ -209,6 +217,11 @@ struct Host(Movable):
             self.tracks.append(-1)
         self.track = -1
         self.track_gain = 0
+        self.layers = List[List[Float32]]()
+        for _ in range(LAYER_COUNT):
+            self.layers.append(List[Float32]())
+        self.music_id = -1
+        self.leaving = False
         self.played = 0
         self.dropped = 0
         self.rendered = 0
@@ -260,6 +273,9 @@ struct Host(Movable):
         self.tracks = move.tracks^
         self.track = move.track
         self.track_gain = move.track_gain
+        self.layers = move.layers^
+        self.music_id = move.music_id
+        self.leaving = move.leaving
         self.played = move.played
         self.dropped = move.dropped
         self.rendered = move.rendered
@@ -360,27 +376,98 @@ struct Host(Movable):
             self.save = self.mode.save_state()
         self.mode.save_due = False
 
+    def _ready(self, track: Int) -> Bool:
+        if track < 0 or track >= len(self.tracks):
+            return False
+        return self.tracks[track] >= 0 if track_streamed(track) else self.music_id >= 0
+
     def _music(mut self) raises:
-        """The stage's track: the old one fades out, then the new one starts and fades in."""
+        """The stage's track. A stream fades out, then the next one starts and fades in. The fight rooms share the layered
+        loop (ludens-playground#131): its layers follow `Ember.intensity` (ember/sound.mojo `layer_mask`), each change on
+        the next bar line; letting it out turns every layer off at the next bar line before the next track starts."""
         if not self.mixer:
             return
         ref m = self.mixer.value()
         var want = self.mode.stage.track
-        if want < 0 or want >= len(self.tracks) or self.tracks[want] < 0:
+        if not self._ready(want):
             want = self.track
+        var layered_now = self.track >= 0 and not track_streamed(self.track)
+        if want == self.track and self.leaving:
+            self.leaving = False  # back before the loop fell silent: its layers come back on at the next bar
         if want != self.track:
-            self.track_gain -= FADE_PER_FRAME
-            if self.track < 0 or self.track_gain <= 0:
-                if self.track >= 0:
-                    m.stop_stream(self.tracks[self.track])
-                self.track = want
-                self.track_gain = 0
-                if want >= 0:
-                    m.play_stream(self.tracks[want], BUS_MUSIC, 0.0, True)
+            if layered_now and not track_streamed(want):
+                self.track = want  # fight to deep: the same loop goes on
+            elif layered_now:
+                if not self.leaving:
+                    self.leaving = True
+                    for i in range(LAYER_COUNT):
+                        m.music.request_layer(i, False)
+                var silent = True
+                for on in m.music.layer_on:
+                    if on:
+                        silent = False
+                if silent:
+                    m.music.stop()
+                    self.leaving = False
+                    self._begin(want)
+            else:
+                self.track_gain -= FADE_PER_FRAME
+                if self.track < 0 or self.track_gain <= 0:
+                    if self.track >= 0:
+                        m.stop_stream(self.tracks[self.track])
+                    self._begin(want)
         elif self.track >= 0 and self.track_gain < 1:
             self.track_gain = min(self.track_gain + FADE_PER_FRAME, Float32(1.0))
-        if self.track >= 0:
+        if self.track >= 0 and track_streamed(self.track):
             m.streams[self.tracks[self.track]].gain = max(self.track_gain, Float32(0.0))
+        elif self.track >= 0 and not self.leaving:
+            var mask = self.layer_mask_wanted()
+            for i in range(LAYER_COUNT):
+                var on = (mask >> i) & 1 == 1
+                if m.music.layer_on[i] != on and m.music.pending_layer[i] != (1 if on else 0):
+                    m.music.request_layer(i, on)
+
+    def layer_mask_wanted(self) -> Int:
+        return layer_mask(layer_level(self.mode.game.intensity(), self.track))
+
+    def _begin(mut self, want: Int) raises:
+        self.track = want
+        self.track_gain = 0
+        if want < 0:
+            return
+        var mask = self.layer_mask_wanted()
+        ref m = self.mixer.value()
+        if track_streamed(want):
+            m.play_stream(self.tracks[want], BUS_MUSIC, 0.0, True)
+        else:
+            # the loop starts on its first bar with the layers of this moment (a start is on a bar line)
+            m.music.start(self.music_id)
+            for i in range(LAYER_COUNT):
+                m.music.layer_on[i] = (mask >> i) & 1 == 1
+            self.track_gain = 1
+
+    def load_layer(mut self, index: Int, var data: List[UInt8]) raises:
+        """Layer `index` of the layered loop (FLAC: an exact sample count, where an MP3 adds encoder padding). When the
+        last one arrives the loop becomes a `Music` track; its tempo is set so the eight bars fill the loop exactly."""
+        self.audio()
+        ref m = self.mixer.value()
+        var st = AudioStream(m.lib, layer_name(index), data^, m.rate)
+        self.layers[index] = st.decode_all()
+        for l in self.layers:
+            if len(l) == 0:
+                return
+        var frames = len(self.layers[0]) // 2
+        for l in self.layers:
+            if len(l) // 2 != frames:
+                raise Error("ember: the layers of the loop differ in length (" + String(len(l) // 2) + " and " + String(frames) + " frames)")
+        var ids = List[Int]()
+        for i in range(LAYER_COUNT):
+            ids.append(m.add_clip(layer_name(i), self.layers[i].copy()))
+        var bpm = Float64(60 * LAYER_BEATS_PER_BAR * LAYER_BARS) * Float64(m.rate) / Float64(frames)
+        self.music_id = m.music.add_track(MusicTrack(Float32(bpm), LAYER_BEATS_PER_BAR, ids^))
+        for i in range(LAYER_COUNT):
+            self.layers[i] = List[Float32]()
+
         var c = self.mode.stage.view_xy()
         m.set_listener(Float32(c[0]), Float32(c[1]), 9.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0)
 
@@ -643,11 +730,24 @@ def ember_load_clip(app: UInt64, name: UInt64, name_len: UInt64, ptr: UInt64, le
 
 
 @export
+def ember_load_layer(app: UInt64, index: Int32, ptr: UInt64, length: UInt64) abi("C") -> Int32:
+    """The FLAC of layer `index` of the layered loop (ember/sound.mojo layer_name). 0 = ok."""
+    try:
+        if index < 0 or Int(index) >= LAYER_COUNT:
+            return -1
+        _host(app)[].load_layer(Int(index), _bytes(ptr, length))
+        return 0
+    except e:
+        print("ember_load_layer:", e)
+        return -1
+
+
+@export
 def ember_load_track(app: UInt64, index: Int32, ptr: UInt64, length: UInt64) abi("C") -> Int32:
     """The MP3 of music track `index` (ember/sound.mojo track_name). 0 = ok."""
     try:
         var h = _host(app)
-        if index < 0 or Int(index) >= TRACK_COUNT:
+        if index < 0 or Int(index) >= TRACK_COUNT or not track_streamed(Int(index)):
             return -1
         h[].audio()
         h[].tracks[Int(index)] = h[].mixer.value().add_stream(track_name(Int(index)), _bytes(ptr, length))
@@ -804,7 +904,9 @@ def ember_stat(app: UInt64, which: Int32) abi("C") -> Int64:
     """0 room, 1 phase, 2 health, 3 kills, 4 embers, 5 rules ticks, 6 real ticks, 7 entities in the rules' ECS world,
     8 entities in the stage's ECS world, 9 live particles, 10 3D items, 11 sprites, 12 point lights drawn, 13 2D lights,
     14 draw calls, 15 triangles, 16 sounds started, 17 sounds dropped by a limit, 18 voices sounding, 19 audio frames
-    rendered, 20 the music track, 21 events seen by the stage, 22 clips registered."""
+    rendered, 20 the music track, 21 events seen by the stage, 22 clips registered, 23 the layers of the layered loop that
+    sound (a bit each, -1 when it is not playing), 24 bar-quantized music changes applied, 25 the fight level the music
+    follows (`Ember.intensity`), 26 the layered loop's track (-1 until its four layers are loaded)."""
     var h = _host(app)
     ref m = h[].mode
     if which == 0:
@@ -856,6 +958,21 @@ def ember_stat(app: UInt64, which: Int32) abi("C") -> Int64:
         return Int64(n)
     if which == 22:
         return Int64(len(h[].mixer.value().clips)) if h[].mixer else -1
+    if which == 23:
+        if not h[].mixer or h[].mixer.value().music.current < 0:
+            return -1
+        var bits = 0
+        ref on = h[].mixer.value().music.layer_on
+        for i in range(len(on)):
+            if on[i]:
+                bits |= 1 << i
+        return Int64(bits)
+    if which == 24:
+        return Int64(h[].mixer.value().music.switches) if h[].mixer else -1
+    if which == 25:
+        return Int64(m.game.intensity())
+    if which == 26:
+        return Int64(h[].music_id)
     return -1
 
 

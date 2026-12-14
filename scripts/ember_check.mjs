@@ -80,7 +80,7 @@ for (const end = Date.now() + Number(process.env.EMBER_LOAD_MS || 720000); Date.
   // one read: two reads raced the page's start (undefined, then '') and ended the wait before anything had loaded
   if (await js('window.host && window.host.error')) break;
   if ((await js('window.host && window.host.frames')) >= 2 && await js('window.host.art') && await js('window.host.font') && (await js('window.host.textures')) === 4 &&
-      (await js('window.host.clips')) === 41 && await js('window.host.audioReady') && (await js('window.host.tracks')) === 5) break;
+      (await js('window.host.clips')) === 41 && await js('window.host.audioReady') && (await js('window.host.tracks')) === 3 && (await js('window.host.layers')) === 4) break;
   await sleep(250);
 }
 console.log('frames', await js('window.host && window.host.frames'), 'error', await js('window.host && window.host.error'));
@@ -90,7 +90,8 @@ need(await js('window.host.art'), 'the atlas (ember.latlas, sha256 checked) load
 need(await js('window.host.font'), 'the CJK font loads');
 need((await js('window.host.textures')) === 4, 'four texture layers load');
 need((await js('window.host.clips')) === 41 && await js('window.host.audioReady'), `41 clips load and the events are made (${await js('window.host.clips')})`);
-need((await js('window.host.tracks')) === 5, 'five music tracks load');
+need((await js('window.host.tracks')) === 3, 'three streamed music tracks load (calm, boss, end)');
+need((await js('window.host.layers')) === 4 && (await stat(26)) >= 0, `the four layers of the fight rooms' loop load and make one music track (track ${await stat(26)})`);
 
 const h = await x('BigInt.asUintN(64, x.ember_hash(42n, 1800))');
 console.log('ember_hash(42, 1800) on wasm64:', h);
@@ -157,6 +158,36 @@ need(mix.frames >= 48000 && mix.l > 0.005 && mix.r > 0.005, `the mix has signal 
 need(mix.peak < 1.6, `the mix's peak before the knee is ${mix.peak.toFixed(3)} (the knee keeps the output under 1)`);
 need(Math.abs(mix.l - mix.r) > 1e-4, `left and right differ: the sounds are positioned (L - R ${(mix.l - mix.r).toFixed(4)})`);
 need(mix.track >= 0, `a music track is playing (track ${mix.track})`);
+
+// layered music (#131): the bot plays a fresh run; every 30 ticks, the fight level the music follows, the layers that
+// sound and the bar-quantized changes applied so far. A layer change waits for the next bar line (2.4 s, 144 ticks).
+const LAYER_MASK = [0b0001, 0b0011, 0b0111, 0b1111];
+await x('x.ember_restart(app, 42n)');
+const music = [];
+for (let t = 30; t <= Number(process.env.EMBER_MUSIC_TICKS || 1800); t += 30) {
+  await x('x.ember_advance(app, 30)');
+  music.push({ t, room: await stat(0), track: await stat(20), level: await stat(25), mask: await stat(23), switches: await stat(24) });
+}
+const fightRows = music.filter((r) => r.track === 1 || r.track === 2);
+const masks = new Set(fightRows.map((r) => r.mask));
+const layersOn = (m) => [0, 1, 2, 3].filter((i) => (m >> i) & 1).length;
+console.log('layered music, every 30 ticks (t room track level mask switches):', music.map((r) => `${r.t}:${r.room}/${r.track}/${r.level}/${r.mask.toString(2)}/${r.switches}`).join(' '));
+need(fightRows.length > 0, `the fight rooms play the layered loop (${fightRows.length} of ${music.length} samples on track 1 or 2)`);
+need(fightRows.every((r) => r.mask > 0 && (r.mask & 1) === 1), 'in the fight rooms the chords layer always sounds, and some layer is on');
+need(masks.size >= 3, `the layers change with the fight: ${masks.size} different sets of layers (${[...masks].map((m) => m.toString(2)).join(', ')})`);
+need(fightRows.some((r) => layersOn(r.mask) <= 2) && fightRows.some((r) => layersOn(r.mask) >= 3), 'both a thin mix (one or two layers) and a full one (three or four) are heard');
+// held for a bar and a bit (174 ticks of the same level), the layers equal layer_mask(level); the deep rooms never go under 1
+let settled = 0, matched = 0;
+for (let i = 6; i < music.length; i++) {
+  const w = music.slice(i - 6, i + 1);
+  if (w.every((r) => (r.track === 1 || r.track === 2) && r.track === w[0].track && r.level === w[0].level)) {
+    settled++;
+    const level = w[0].track === 2 ? Math.max(1, w[0].level) : w[0].level;
+    if (music[i].mask === LAYER_MASK[level]) matched++;
+  }
+}
+need(settled > 0 && matched === settled, `after a level holds for seven samples, the layers are layer_mask(level): ${matched} of ${settled}`);
+need(music[music.length - 1].switches > music[0].switches, `the music applied bar-quantized changes (${music[0].switches} to ${music[music.length - 1].switches})`);
 
 // save and load: the bytes the host made when a room started bring a fresh page state back to that room
 const saved = await js(`(() => { const h = window.host; return h.lastSave ? Array.from(h.lastSave) : null; })()`);
