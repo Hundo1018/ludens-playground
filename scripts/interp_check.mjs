@@ -21,31 +21,43 @@ const HZ = 144;
 const FRAMES = 300; // measured frames per case, after SETTLE frames of walking
 const SETTLE = 30;
 const EPS = 1e-6; // metres: a drawn position that moved less than this did not move
-const profile = mkdtempSync(join(tmpdir(), 'interp-check-'));
-const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
-  '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
-  '--window-size=960,600', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const problems = [];
-const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
+let proc = null; let profile = null;
+const stop = () => { if (proc) proc.kill(); if (profile) { try { rmSync(profile, { recursive: true, force: true }); } catch {} } proc = null; profile = null; };
+const done = (c) => { stop(); process.exit(c); };
 setTimeout(() => { console.log('interp-check: timed out'); done(1); }, Number(timeoutS) * 1000);
 const need = (cond, what) => { console.log(`  [${cond ? 'PASS' : 'FAIL'}] ${what}`); if (!cond) problems.push(what); };
-const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
-// one tab per case (#146): after five pages in one tab, CI and this container stalled in the sixth (100 members in the
-// Worker, interpolation on) until the 1,500 s limit; each case now gets a fresh tab and the last one is closed
-let ws = null; let tabId = null;
+// one browser per case (#146): with five pages in one tab, CI stalled in the sixth (100 members in the Worker,
+// interpolation on) until the 1,500 s limit; with a fresh tab per case in one browser it stalled in the second. Each
+// case now starts its own Chrome with its own profile, and a DevTools call that gets no answer in CALL_S seconds is
+// reported with its method instead of waiting for the global limit.
+const CALL_S = 180;
+let ws = null;
 let id = 0; const pending = new Map();
-async function openTab() {
-  if (ws) { ws.close(); await fetch(`http://127.0.0.1:${port}/json/close/${tabId}`).catch(() => {}); }
+let current = '';
+async function openBrowser() {
+  if (ws) ws.close();
+  stop();
   pending.clear();
+  profile = mkdtempSync(join(tmpdir(), 'interp-check-'));
+  proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
+    '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
+    '--window-size=960,600', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = proc;
+  const port = await new Promise((res) => { let b = ''; p.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
-  tabId = target.id;
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r));
   ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result ?? m.error); pending.delete(m.id); } });
   await send('Runtime.enable');
   await send('Page.enable');
 }
-const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+const send = (method, params = {}) => new Promise((r) => {
+  const n = ++id;
+  const t = setTimeout(() => { if (pending.has(n)) { pending.delete(n); need(false, `${current}: DevTools ${method} got no answer in ${CALL_S} s`); r(undefined); } }, CALL_S * 1000);
+  pending.set(n, (v) => { clearTimeout(t); r(v); });
+  ws.send(JSON.stringify({ id: n, method, params }));
+});
 const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const key = (type, code) => js(`window.dispatchEvent(new KeyboardEvent('${type}', { code: '${code}', bubbles: true }))`);
@@ -58,7 +70,8 @@ async function run(c, interp) {
   if (c.n > 0) q += `&crowd=${c.n}`;
   if (c.worker) q += '&crowdworker';
   if (!interp) q += '&nointerp';
-  await openTab();
+  current = `crowd ${crowd}, interpolation ${interp ? 'on' : 'off'}`;
+  await openBrowser();
   await send('Page.navigate', { url: base + q });
   await sleep(500);
   for (let i = 0; i < 1800; i++) { if ((await js('window.host && window.host.assets')) >= 5 && (await js('window.host.frames')) >= 10) break; await sleep(100); }
