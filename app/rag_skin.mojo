@@ -66,7 +66,7 @@ def placement(pos: Vec3, yaw: Real) -> Mat4:
 
 def rag_palette(c: Character, clip: List[Float32], frame: Int, place: Mat4, rest: List[Mat4], now: List[Mat4]) raises -> List[Float32]:
     """The palette of CesiumMan moved by the figure's bodies (rest: their poses when added; now: their poses this frame)."""
-    var model = _model_mats(c, clip, frame)
+    var model = _model_mats(c, clip, Float64(frame))
     var delta = List[Mat4]()
     for b in range(len(rest)):
         delta.append(now[b].copy() * rigid_inverse(rest[b]))

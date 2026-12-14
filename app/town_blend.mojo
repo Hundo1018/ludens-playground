@@ -13,7 +13,7 @@ from std.math import pi
 from geometry.mat import Mat4
 from geometry.quat import Quat
 from geometry.vec import Real
-from app.assets import Character, strip_root_xz
+from app.assets import Character, strip_root_xz, blended_locals
 from app.skin_pass import build_palette_root, palette_to_mats
 from app.town_motion import TownMotion
 from procedural.inertialize import Inertializer
@@ -161,3 +161,28 @@ struct TownBlend(Movable):
         var root = palette_to_mats(c.root)[0].copy()
         strip_root_xz(locals, root)
         return build_palette_root(locals, c.parents, ibm, root)
+
+
+def _pack(p: LocalPose, joints: Int, mut out: List[Float32]):
+    """A LocalPose as one clip frame (the converter's 10 values per joint), appended to out."""
+    for j in range(joints):
+        for k in range(3):
+            out.append(Float32(Float64(p.pos[3 * j + k])))
+        for k in range(4):
+            out.append(Float32(Float64(p.rot[4 * j + k])))
+        for k in range(3):
+            out.append(Float32(Float64(p.scale[3 * j + k])))
+
+
+def palette_between(a: LocalPose, b: LocalPose, u: Float64, c: Character) raises -> List[Float32]:
+    """ludens-playground #146: the skinning palette of the pose `u` of the way from a to b (the town's shown pose at the
+    tick before and at the latest tick), blended by ludens-engine's blended_locals (translation and scale lerped,
+    rotation nlerped along the shorter arc) as if a and b were two frames of a clip."""
+    var two = List[Float32]()
+    _pack(a, c.joint_count, two)
+    _pack(b, c.joint_count, two)
+    var locals = blended_locals(two, min(max(u, 0.0), 0.999999), c.joint_count)
+    var ibm = palette_to_mats(c.ibm)
+    var root = palette_to_mats(c.root)[0].copy()
+    strip_root_xz(locals, root)
+    return build_palette_root(locals, c.parents, ibm, root)

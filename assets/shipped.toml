@@ -1,0 +1,527 @@
+# Every asset file the Frontier page, the showcase, the games page and Ember ship, with its license (ludens-engine
+# #219; this repo's #151). Written by scripts/shipped_assets.py from assets/manifest.toml: do not edit by hand.
+# ludens-engine's scripts/third_party.py reads it (`--assets assets/shipped.toml`) for the notices' "Game assets"
+# part and fails a build that ships an asset file no entry matches. `built` is the path in a site; the first
+# matching entry wins.
+
+[[asset]]
+built = "assets/CesiumMan.lcharacter"
+what = "CesiumMan: mesh, skin and rest pose from the glTF sample (CC BY 4.0), with motion clips retargeted from the CMU motion capture database (motion_cmu_07, motion_cmu_07_01_walk, motion_cmu_07_04_slow_walk, motion_cmu_07_12_brisk_walk, motion_cmu_38, motion_cmu_38_01_walk, motion_cmu_38_02_walk, motion_cmu_38_04_walk_turns, motion_cmu_16, motion_cmu_16_55_run; CMU terms, assets/licenses/CMU-MOCAP.txt)"
+source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan; http://mocap.cs.cmu.edu/"
+license = "Creative Commons Attribution 4.0 International; motion clips: CMU Graphics Lab Motion Capture Database terms (free for all uses; not to be resold as data)"
+copyright = "Cesium (model); Khronos glTF-Sample-Assets (distribution); motion: CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, NSF EIA-0196217)"
+license_file = "assets/licenses/CC-BY-4.0-and-CMU-MOCAP.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/cesium_base.ltexture"
+what = "CesiumMan's base colour texture, mipmapped. The glTF sample's README puts the Cesium logo on it under LicenseRef-LegalMark-Cesium, not CC BY 4.0 (this repo's #144)"
+source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan"
+license = "Creative Commons Attribution 4.0 International"
+copyright = "Cesium (model); Khronos glTF-Sample-Assets (distribution)"
+license_file = "assets/licenses/CC-BY-4.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/Fox.lcharacter"
+what = "Fox: mesh, skin and clips from the glTF sample"
+source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox"
+license = "Creative Commons Attribution 4.0 International"
+copyright = "tomkranis (model, 2014); glTF conversion by AsoboStudio and scurest (2017); all CC-BY 4.0"
+license_file = "assets/licenses/CC-BY-4.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/fox_base.ltexture"
+what = "Fox's base colour texture, mipmapped"
+source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox"
+license = "Creative Commons Attribution 4.0 International"
+copyright = "tomkranis (model, 2014); glTF conversion by AsoboStudio and scurest (2017); all CC-BY 4.0"
+license_file = "assets/licenses/CC-BY-4.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/concrete_wall_003.ltexture"
+what = "Poly Haven texture concrete_wall_003, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/concrete_wall_003"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Dimitrios Savva, Rico Cilliers (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/rocks_ground_01.ltexture"
+what = "Poly Haven texture rocks_ground_01, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/rocks_ground_01"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/medieval_blocks_02.ltexture"
+what = "Poly Haven texture medieval_blocks_02, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/medieval_blocks_02"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/castle_brick_07.ltexture"
+what = "Poly Haven texture castle_brick_07, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/castle_brick_07"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/plastered_wall_02.ltexture"
+what = "Poly Haven texture plastered_wall_02, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/plastered_wall_02"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Charlotte Baglioni (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/brown_planks_03.ltexture"
+what = "Poly Haven texture brown_planks_03, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/brown_planks_03"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/bark_brown_02.ltexture"
+what = "Poly Haven texture bark_brown_02, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/bark_brown_02"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hessian_230.ltexture"
+what = "Poly Haven texture hessian_230, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/hessian_230"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "colormass, Rico Cilliers (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/rusty_metal_02.ltexture"
+what = "Poly Haven texture rusty_metal_02, resized to 256 and mipmapped"
+source = "https://polyhaven.com/a/rusty_metal_02"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Rob Tuytel (Poly Haven)"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/sfx_*.lsound"
+what = "Frontier sound effects from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/air_jump.lsound"
+what = "Ember sound effect 'air_jump' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/blink.lsound"
+what = "Ember sound effect 'blink' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/boon.lsound"
+what = "Ember sound effect 'boon' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/burst.lsound"
+what = "Ember sound effect 'burst' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/cast.lsound"
+what = "Ember sound effect 'cast' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/clear.lsound"
+what = "Ember sound effect 'clear' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/crack.lsound"
+what = "Ember sound effect 'crack' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/dash.lsound"
+what = "Ember sound effect 'dash' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/die.lsound"
+what = "Ember sound effect 'die' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/door.lsound"
+what = "Ember sound effect 'door' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/ember.lsound"
+what = "Ember sound effect 'ember' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/fizz.lsound"
+what = "Ember sound effect 'fizz' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/growl_a.lsound"
+what = "Ember sound effect 'growl_a' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/growl_b.lsound"
+what = "Ember sound effect 'growl_b' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/heal.lsound"
+what = "Ember sound effect 'heal' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hit_a.lsound"
+what = "Ember sound effect 'hit_a' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hit_b.lsound"
+what = "Ember sound effect 'hit_b' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hit_c.lsound"
+what = "Ember sound effect 'hit_c' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hit_heavy.lsound"
+what = "Ember sound effect 'hit_heavy' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/hurt.lsound"
+what = "Ember sound effect 'hurt' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/jump.lsound"
+what = "Ember sound effect 'jump' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/kill_a.lsound"
+what = "Ember sound effect 'kill_a' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/kill_b.lsound"
+what = "Ember sound effect 'kill_b' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/land.lsound"
+what = "Ember sound effect 'land' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/land_hard.lsound"
+what = "Ember sound effect 'land_hard' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/low.lsound"
+what = "Ember sound effect 'low' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/lunge.lsound"
+what = "Ember sound effect 'lunge' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/reflect.lsound"
+what = "Ember sound effect 'reflect' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/roar.lsound"
+what = "Ember sound effect 'roar' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/shoot.lsound"
+what = "Ember sound effect 'shoot' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/stagger.lsound"
+what = "Ember sound effect 'stagger' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/step_a.lsound"
+what = "Ember sound effect 'step_a' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/step_b.lsound"
+what = "Ember sound effect 'step_b' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/swing_a.lsound"
+what = "Ember sound effect 'swing_a' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/swing_b.lsound"
+what = "Ember sound effect 'swing_b' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/swoop.lsound"
+what = "Ember sound effect 'swoop' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/talk.lsound"
+what = "Ember sound effect 'talk' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/ui_move.lsound"
+what = "Ember sound effect 'ui_move' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/ui_pick.lsound"
+what = "Ember sound effect 'ui_pick' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/wail.lsound"
+what = "Ember sound effect 'wail' from RPG Sound Pack, resampled to 48 kHz"
+source = "https://opengameart.org/content/rpg-sound-pack"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "artisticdude"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/win.lsound"
+what = "Ember sound effect 'win' from The Essential Retro Video Game Sound Effects Collection, resampled to 48 kHz"
+source = "https://opengameart.org/content/512-sound-effects-8-bit-style"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/*.mp3"
+what = "Ember's streamed music: tracks of 5 Action Chiptunes, as MP3"
+source = "https://opengameart.org/content/5-chiptunes-action"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "Juhani Junkala"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/*.flac"
+what = "Ember's layered fight loop: four stems of Glitch Stairs, as FLAC"
+source = "https://opengameart.org/content/glitch-stairs"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "inthepixel"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
+built = "assets/NotoSansTC-Regular-24.lfont"
+what = "HUD and dialogue font: Noto Sans TC Regular, subset, as an SDF atlas (ludens-engine assets/fonts/)"
+source = "https://github.com/notofonts/noto-cjk (ludens-engine assets/fonts/README.md has the download URL)"
+license = "SIL Open Font License 1.1"
+copyright = "Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc."
+license_file = "assets/fonts/OFL.txt"
+generated = "none"

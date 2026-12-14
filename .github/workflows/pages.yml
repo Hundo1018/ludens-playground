@@ -94,10 +94,10 @@ jobs:
         run: |
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/look_check.mjs \
             "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html?offscreen" 240
-      - name: "Interpolation (ludens-engine#126): at 144 Hz the drawn camera and player move in every frame, crowd 0, 100, 2000 (scripts/interp_check.mjs)"
+      - name: "Interpolation (ludens-engine#126, #146): at 144 Hz the camera, the player, the crowd (also the Worker's) and every skinned pose move in every frame, crowd 0, 100, 2000, 100w, 2000w (scripts/interp_check.mjs)"
         run: |
           pixi run --manifest-path engine/pixi.toml -e wasm node scripts/interp_check.mjs \
-            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 900 0,100,2000
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 1500 0,100,2000,100w,2000w
       - name: "Protagonist: a skinned Fox at the player's feet, facing its velocity (scripts/protagonist_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do
@@ -246,6 +246,34 @@ jobs:
           pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/check_parity.sh "$HOST"
       - name: "Engine loop (#126): arena and Frontier hashes through FrameLoop equal update; 144 Hz camera moves every frame (tests/loop_native.mojo)"
         run: pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/loop_native.mojo
+
+  hook:
+    name: "every game through the engine's window.game hook: state(), reset(), 600 ticks twice (engine #115)"
+    runs-on: ubuntu-latest
+    needs: fresh
+    if: github.event_name != 'schedule' || needs.fresh.outputs.run == 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: Hundo1018/ludens-engine
+          ref: eddc006c122ce1eeefca56a42952954b76ab8198
+          path: engine
+      - uses: prefix-dev/setup-pixi@v0.10.2
+        with:
+          manifest-path: engine/pixi.toml
+          cache: true
+          environments: wasm
+      - name: "arena, Frontier, delve, hop, bastion, lantern in the engine's shell under node (scripts/hook_check.py)"
+        run: |
+          bash scripts/deps.sh
+          pixi run --manifest-path engine/pixi.toml -e wasm bash -c 'python3 scripts/native_libs.py && python3 scripts/hook_check.py'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hook-summary
+          path: build/hook/summary.json
+          if-no-files-found: ignore
 
   deploy:
     name: deploy to GitHub Pages

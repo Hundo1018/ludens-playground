@@ -94,7 +94,10 @@ for (const n of counts) {
       const ok = await js(`(async () => {
         const h = window.host, x = h.x, app = h.app;
         x.playground_host_request_capture(app);
-        for (let i = 0; i < 2000 && x.playground_host_capture_ptr(app) === 0n; i++) await new Promise((r) => requestAnimationFrame(r));
+        // wait in real time, as host_check does since #128: a slow runner takes over 10 s for the first capture, and a
+        // count of animation frames ran out before it (#142: "sync capture never completed" on every count)
+        const t0 = performance.now();
+        while (performance.now() - t0 < 60000 && x.playground_host_capture_ptr(app) === 0n) await new Promise((r) => requestAnimationFrame(r));
         const p = x.playground_host_capture_ptr(app); if (p === 0n) return false;
         x.playground_host_capture_release(app);
         return true;

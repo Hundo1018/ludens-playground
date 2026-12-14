@@ -4,12 +4,18 @@ FrontierSim implements ludens-core's NetSim: N players, each a position on the a
 tick. Positions are integers in millimetres, so the state, its hash and its bytes are exact on native and wasm alike.
 SnapshotServer and SnapshotClient (ludens-core gameplay/netcode) carry it; this module adds nothing to the transport.
 
-Lag-compensated hits: the server keeps a ring of target positions per tick (TargetRing); a shot is tested against the
-targets as they stood at the tick the shooter saw, not the current tick. This is the playground's own check: the
-engine's rewind_ray_cast needs a ContactScene6 of colliders, which the Frontier's position-only world does not have.
+Lag-compensated hits (docs/frontier_plan.md line 430, #147): the server keeps each player as a standing box collider in
+a ludens-core ContactScene6 and records the colliders' poses every tick in a PoseRing (TargetScene); a shot is
+ludens-core's rewind_ray_cast against the poses of the tick the shooter saw, not the current tick.
 """
-from geometry.vec import Real
-from gameplay.netcode import NetSim, PlayerInput, SnapshotServer, SnapshotClient, SimLink
+from std.math import sqrt
+from geometry.vec import Real, Vec3
+from geometry.quat import Quat
+from physics.rigid6 import Inertia3, QuatBody6, Pose6
+from physics.solver6 import ContactScene6
+from physics.body_set import BodyId
+from collision.world_query import QueryFilter
+from gameplay.netcode import NetSim, PlayerInput, SnapshotServer, SnapshotClient, SimLink, PoseRing, rewind_ray_cast
 
 comptime NP = 3  # players in the session the page and the native test run
 
@@ -99,46 +105,69 @@ def _fnv(h: UInt64, v: Int) -> UInt64:
     return out
 
 
-struct TargetRing(Movable):
-    """The targets' positions (millimetres) for the last `capacity` ticks: the server's history for lag compensation.
-    Each target is one (x, z) at one tick; a tick's list has one entry per target, in target order."""
+comptime BODY_HX = 0.4  # a standing player's collider: 0.8 m wide and deep, 1.8 m tall, centre 0.9 m up
+comptime BODY_HY = 0.9
+comptime SHOT_RANGE = 200.0  # metres: farther than the arena's diagonal
 
-    var ticks: List[Int]
-    var xs: List[List[Int]]
-    var zs: List[List[Int]]
 
-    def __init__(out self, capacity: Int):
-        self.ticks = List[Int](length=capacity, fill=-1)
-        self.xs = List[List[Int]]()
-        self.zs = List[List[Int]]()
-        for _ in range(capacity):
-            self.xs.append(List[Int]())
-            self.zs.append(List[Int]())
+struct TargetScene(Movable):
+    """The server's history for lag compensation: one box collider per player in a ContactScene6 (never stepped: the
+    netcode sim moves the players, the scene only holds where they stood), and a PoseRing of the colliders' poses for
+    the last `capacity` ticks."""
 
-    def record(mut self, tick: Int, var x: List[Int], var z: List[Int]):
-        var slot = tick % len(self.ticks)
-        self.ticks[slot] = tick
-        self.xs[slot] = x^
-        self.zs[slot] = z^
+    var scene: ContactScene6[QuatBody6]
+    var ids: List[BodyId]
+    var ring: PoseRing
+
+    def __init__(out self, players: Int, capacity: Int):
+        self.scene = ContactScene6[QuatBody6]()
+        self.ids = List[BodyId]()
+        for _ in range(players):
+            self.ids.append(self.scene.add(QuatBody6.at_rest(Vec3(0, BODY_HY, 0, 0), Inertia3.box(80, BODY_HX, BODY_HY, BODY_HX)),
+                                           Vec3(BODY_HX, BODY_HY, BODY_HX, 0), False))
+        self.ring = PoseRing(capacity)
+
+    def record(mut self, tick: Int, xs: List[Int], zs: List[Int]) raises:
+        """The players at (x, z) millimetres, as they stand at `tick`."""
+        for p in range(len(self.ids)):
+            self.scene.teleport(self.ids[p], Pose6(Vec3(Real(Float64(xs[p]) / 1000.0), BODY_HY, Real(Float64(zs[p]) / 1000.0), 0), Quat.identity()))
+        self.ring.record(tick, self.scene.query_poses())
 
     def has(self, tick: Int) -> Bool:
-        return tick >= 0 and self.ticks[tick % len(self.ticks)] == tick
+        return self.ring.has(tick)
+
+    def body(self, p: Int) -> Int:
+        return self.ids[p].index()
 
 
-def shot_hits(ring: TargetRing, tick: Int, target: Int, ox: Int, oz: Int, reach: Int, radius: Int) raises -> Bool:
-    """Whether a shot from (ox, oz) along +z reaches target `target` as it stood at `tick`: the target is within `reach`
-    millimetres ahead (z >= oz) and within `radius` millimetres sideways. Raises when the tick has left the ring, so a
-    shooter older than the history is refused rather than tested against the wrong pose."""
-    if not ring.has(tick):
-        raise Error("shot_hits: tick " + String(tick) + " is not in the target history")
-    var slot = tick % len(ring.ticks)
-    var tx = ring.xs[slot][target]
-    var tz = ring.zs[slot][target]
-    var ahead = tz - oz
-    var side = tx - ox
-    if side < 0:
-        side = -side
-    return ahead >= 0 and ahead <= reach and side <= radius
+def shot_hits(ts: TargetScene, tick: Int, shooter: Int, target: Int, ox: Int, oz: Int, ax: Int, az: Int) raises -> Bool:
+    """Whether a shot fired by `shooter` from (ox, oz) toward the point (ax, az) (millimetres, at chest height) first
+    hits player `target`'s collider as the players stood at `tick`: ludens-core's rewind_ray_cast, the shooter's own
+    collider ignored. Raises when the tick has left the ring, so a shooter older than the history is refused rather than
+    tested against the wrong pose."""
+    var dx = Float64(ax - ox)
+    var dz = Float64(az - oz)
+    var n = sqrt(dx * dx + dz * dz)
+    if n == 0.0:
+        raise Error("shot_hits: the aim point is the origin")
+    var origin = Vec3(Real(Float64(ox) / 1000.0), BODY_HY, Real(Float64(oz) / 1000.0), 0)
+    var dir = Vec3(Real(dx / n), 0, Real(dz / n), 0)
+    var h = rewind_ray_cast(ts.scene, ts.ring, tick, origin, dir, SHOT_RANGE, QueryFilter.ignoring(ts.body(shooter)))
+    return h.hit and h.body == ts.body(target)
+
+
+def off_ray_mm(ox: Int, oz: Int, ax: Int, az: Int, px: Int, pz: Int) -> Int:
+    """Distance in millimetres from (px, pz) to the ray from (ox, oz) through (ax, az); a point behind the origin
+    counts its distance to the origin."""
+    var dx = Float64(ax - ox)
+    var dz = Float64(az - oz)
+    var n2 = dx * dx + dz * dz
+    var u = (Float64(px - ox) * dx + Float64(pz - oz) * dz) / n2 if n2 > 0 else 0.0
+    if u < 0:
+        u = 0
+    var cx = Float64(ox) + u * dx - Float64(px)
+    var cz = Float64(oz) + u * dz - Float64(pz)
+    return Int(sqrt(cx * cx + cz * cz))
 
 
 def script(p: Int, t: Int) -> PlayerInput:
@@ -209,24 +238,26 @@ def run_session(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) rai
 @fieldwise_init
 struct ShotCheck(Copyable, ImplicitlyCopyable, Movable):
     """What run_shot_session measured: the tick client 0 was showing (`seen`), the server's tick (`now`), the target's
-    distance ahead of the shooter at each (`ahead_seen`, `ahead_now`), the reach between them, and the two results."""
+    distance from the shooter at each (`ahead_seen`, `ahead_now`, mm), how far the target stood from the shot's line at
+    `now` (`off_now`, mm), and the two results of rewind_ray_cast."""
 
     var found: Bool
     var seen: Int
     var now: Int
     var ahead_seen: Int
     var ahead_now: Int
-    var reach: Int
+    var off_now: Int
     var hit_seen: Bool
     var hit_now: Bool
 
 
 def run_shot_session(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) raises -> ShotCheck:
-    """One server and NP clients over lossy SimLinks, as run_session, plus the server's target history: the server
-    records every player's position on every tick (TargetRing, capacity 64). Client 0 shoots at player 1 from its own
-    position. The shot is made on the first frame where client 0 is showing an older tick (`seen`) and player 1 has
-    moved away between `seen` and the server's current tick (`now`): the reach is set between the two distances, so the
-    compensated shot (origin and target at `seen`) hits and the same shot at `now` misses. Found = false if no frame
+    """One server and NP clients over lossy SimLinks, as run_session, plus the server's target history: every player's
+    collider pose on every tick (TargetScene, capacity 64). Client 0 shoots at player 1 as it shows them: from its own
+    position at `seen` toward player 1's position at `seen`. The shot is made on the first frame where client 0 shows an
+    older tick than the server's (`now`), player 1 has left the shot's line by more than a collider's half diagonal
+    (600 mm) by `now`, and player 2 is not within 600 mm of the line at `seen`. The server tests the shot with
+    rewind_ray_cast at `seen` (compensated: hits) and at `now` (not compensated: misses). Found = false if no frame
     qualifies, which the caller treats as a failure."""
     var srv = SnapshotServer[FrontierSim](FrontierSim(NP), 3)
     var clients = List[SnapshotClient[FrontierSim]]()
@@ -236,7 +267,7 @@ def run_shot_session(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int
         clients.append(SnapshotClient[FrontierSim](FrontierSim(NP), p))
         up.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 7919))
         down.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 104729 + 1))
-    var ring = TargetRing(64)
+    var ts = TargetScene(NP, 64)
     var out = ShotCheck(False, -1, -1, 0, 0, 0, False, False)
     var f = 0
     while f < 5000:
@@ -251,29 +282,31 @@ def run_shot_session(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int
         srv.update(min(f + 1, T))
         var now = srv.sim.tick()
         if now > 0:
-            ring.record(now, srv.sim.x.copy(), srv.sim.z.copy())
+            ts.record(now, srv.sim.x, srv.sim.z)
         for p in range(NP):
             down[p].send(f, srv.outgoing(p))
         for p in range(NP):
             for m in down[p].deliver(f):
                 clients[p].receive(NP, m)
         var seen = clients[0].newest
-        if not out.found and seen > 0 and now > seen and ring.has(seen) and ring.has(now):
-            var sl = ring.xs[seen % len(ring.ticks)].copy()
-            var zs = ring.zs[seen % len(ring.ticks)].copy()
-            var zn = ring.zs[now % len(ring.ticks)].copy()
-            var ahead_seen = zs[1] - zs[0]
-            var ahead_now = zn[1] - zn[0]
-            if ahead_seen > 0 and ahead_now > ahead_seen + 2:
-                var reach = (ahead_seen + ahead_now) // 2
+        if not out.found and seen > 0 and now > seen and ts.has(seen) and ts.has(now):
+            # the positions as client 0 shows them: its own snapshot of tick `seen`
+            ref cs = clients[0].sim
+            var ox = cs.x[0]
+            var oz = cs.z[0]
+            var tx = cs.x[1]
+            var tz = cs.z[1]
+            var off_now = off_ray_mm(ox, oz, tx, tz, srv.sim.x[1], srv.sim.z[1])
+            var clear = off_ray_mm(ox, oz, tx, tz, cs.x[2], cs.z[2]) > 600
+            if (tx != ox or tz != oz) and off_now > 600 and clear:
                 out.found = True
                 out.seen = seen
                 out.now = now
-                out.ahead_seen = ahead_seen
-                out.ahead_now = ahead_now
-                out.reach = reach
-                out.hit_seen = shot_hits(ring, seen, 1, sl[0], zs[0], reach, 100000)
-                out.hit_now = shot_hits(ring, now, 1, ring.xs[now % len(ring.ticks)][0], zn[0], reach, 100000)
+                out.ahead_seen = Int(sqrt(Float64(tx - ox) ** 2 + Float64(tz - oz) ** 2))
+                out.ahead_now = Int(sqrt(Float64(srv.sim.x[1] - ox) ** 2 + Float64(srv.sim.z[1] - oz) ** 2))
+                out.off_now = off_now
+                out.hit_seen = shot_hits(ts, seen, 0, 1, ox, oz, tx, tz)
+                out.hit_now = shot_hits(ts, now, 0, 1, ox, oz, tx, tz)
         var done = True
         for p in range(NP):
             if clients[p].newest < T:

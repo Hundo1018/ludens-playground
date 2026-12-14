@@ -18,6 +18,15 @@ from procedural.camera_math import CameraPose
 from ui.draw import DrawList
 
 
+def _num(v: Float64) -> String:
+    """A number for `state()`: `String(Float64)`, so equal states give equal text (ludens-engine docs/automation.md)."""
+    return String(v)
+
+
+def _vec(v: Vec3) -> String:
+    return "[" + _num(Float64(v[0])) + "," + _num(Float64(v[1])) + "," + _num(Float64(v[2])) + "]"
+
+
 struct FrontierMode(GameMode):
     var world: Frontier
     var hud_extra: List[String]  # lines the host adds to the status box (ludens-engine#72), e.g. a renderer setting
@@ -105,3 +114,31 @@ struct FrontierMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.world.hash()
+
+    def state(self) -> String:
+        """The world as JSON (ludens-engine #115): the world seed, tick, the player's position, cells loaded, loads and
+        unloads so far, fracture events, the hash."""
+        var player = String("null")
+        try:
+            player = _vec(self.world.player_pos())
+        except:
+            pass
+        return (
+            '{"seed":"' + String(self.world.seed) + '","tick":' + String(self.world.tick) + ',"player":' + player
+            + ',"cells":' + String(len(self.world.part.loaded)) + ',"loads":' + String(self.world.loads) + ',"unloads":'
+            + String(self.world.unloads) + ',"fractures":' + String(self.world.fracture_events) + ',"hash":"'
+            + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start over (ludens-engine #115). Seed 0 is the fixed world; another seed changes the scenery of every cell
+        (frontier/world.mojo `cell_rng`). One world: the only scene is \"\"."""
+        if scene.byte_length() > 0:
+            raise Error("frontier: no scene `" + scene + "` (one world: use \"\")")
+        self.world = Frontier(seed)
+        self.first = True
+        self.snap = True
+        self.pre_player = Vec3(0.0, 0.0, 0.0, 0.0)
+        self.pre_rag_pos.clear()
+        self.pre_rag_rot.clear()
+        return True

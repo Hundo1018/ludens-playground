@@ -24,6 +24,9 @@ FONTS=build/deps/ludens-engine/assets/fonts
 cp "$FONTS/NotoSansTC-Regular-24.lfont" "$SITE/assets/"
 python3 -c "import sys; sys.path.insert(0, 'build/deps/ludens-engine/scripts'); import check_font_asset as f; from pathlib import Path; f.write_built_license(Path(sys.argv[1]))" "$SITE"
 python3 scripts/write_index.py "$SITE/assets" "$SITE/assets/index.json"
+# the licenses of the code and assets the games page ships (musl, the Ludens components, the font): #151
+python3 build/deps/ludens-engine/scripts/third_party.py web "$SITE" --deps build/deps --assets assets/shipped.toml
+python3 build/deps/ludens-engine/scripts/third_party.py --built "$SITE" --assets assets/shipped.toml
 WGPU=build/deps/wgpu-mojo
 cp "$WGPU/web/webgpu_host.mjs" "$WGPU/web/webgpu_impl.mjs" "$WGPU/web/webgpu_runtime.mjs" "$WGPU/web/webgpu_layout.json" "$SITE/"
 cp "$WGPU/scripts/webgpu_enum_strings.json" "$SITE/"
