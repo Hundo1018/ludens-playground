@@ -30,11 +30,21 @@ const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, forc
 setTimeout(() => { console.log('interp-check: timed out'); done(1); }, Number(timeoutS) * 1000);
 const need = (cond, what) => { console.log(`  [${cond ? 'PASS' : 'FAIL'}] ${what}`); if (!cond) problems.push(what); };
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
-const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener('open', r));
+// one tab per case (#146): after five pages in one tab, CI and this container stalled in the sixth (100 members in the
+// Worker, interpolation on) until the 1,500 s limit; each case now gets a fresh tab and the last one is closed
+let ws = null; let tabId = null;
 let id = 0; const pending = new Map();
-ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result ?? m.error); pending.delete(m.id); } });
+async function openTab() {
+  if (ws) { ws.close(); await fetch(`http://127.0.0.1:${port}/json/close/${tabId}`).catch(() => {}); }
+  pending.clear();
+  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+  tabId = target.id;
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener('open', r));
+  ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result ?? m.error); pending.delete(m.id); } });
+  await send('Runtime.enable');
+  await send('Page.enable');
+}
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,15 +52,13 @@ const key = (type, code) => js(`window.dispatchEvent(new KeyboardEvent('${type}'
 const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0; };
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-await send('Runtime.enable');
-await send('Page.enable');
-
 async function run(c, interp) {
   const crowd = c.n + (c.worker ? ' (worker)' : '');
   let q = `?offscreen&bench&fixeddt=${HZ}&drawnlog`;
   if (c.n > 0) q += `&crowd=${c.n}`;
   if (c.worker) q += '&crowdworker';
   if (!interp) q += '&nointerp';
+  await openTab();
   await send('Page.navigate', { url: base + q });
   await sleep(500);
   for (let i = 0; i < 1800; i++) { if ((await js('window.host && window.host.assets')) >= 5 && (await js('window.host.frames')) >= 10) break; await sleep(100); }
