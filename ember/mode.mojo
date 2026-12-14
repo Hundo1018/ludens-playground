@@ -399,7 +399,8 @@ struct EmberMode(GameMode):
         self.game = Ember(s)
         self.keeper = Keeper(self.game.flags)
         self.bot = Bot()
-        self.stage.lens = SIMD[DType.float32, 4](0.0)
+        # a new stage (particles, time control, camera, counters) with the same art and aspect, as a fresh start has
+        self.stage = Stage(self.stage.art.copy(), self.stage.aspect)
         self.acc = 0
         self.want_jump = False
         self.want_attack = False
@@ -413,6 +414,10 @@ struct EmberMode(GameMode):
         self.frames = 0
         self.pending = List[Snd]()
         self._events()
+        if self.atlas:  # dressed as bind_art does once the atlas is there
+            self.stage.dress(self.game.room)
+            var f = self.game.pc.feet()
+            self.stage.cam.reset(Float64(f[0]), Float64(f[1]) + 2.5)
         return True
 
     # ---- the HUD -------------------------------------------------------------------------------------------------------

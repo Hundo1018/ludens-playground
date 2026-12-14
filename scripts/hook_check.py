@@ -15,7 +15,8 @@ For each game this builds a wasm64 module that is the engine's shell (`build/dep
 Run in the engine's wasm environment (ludens_wasm_rt and node 24 on PATH):
     pixi run --manifest-path build/deps/ludens-engine/pixi.toml -e wasm python3 scripts/hook_check.py [game ...]
         [--no-build] [--ticks 600] [--out build/hook]
-Exit status 0 when every check of every game passes; a JSON summary per game is printed and written to
+HOOK_ENGINE=<dir> uses another ludens-engine checkout instead of build/deps/ludens-engine, to try an engine change
+before deps.lock moves to it. Exit status 0 when every check of every game passes; a JSON summary per game is printed and written to
 <out>/summary.json.
 """
 
@@ -31,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPS = ROOT / "build" / "deps"
-ENGINE = DEPS / "ludens-engine"
+ENGINE = Path(os.environ.get("HOOK_ENGINE") or DEPS / "ludens-engine").resolve()
 CORE = DEPS / "ludens-core"
 WGPU = DEPS / "wgpu-mojo"
 MA = DEPS / "miniaudio-mojo"
@@ -45,10 +46,12 @@ GAMES: dict[str, tuple[str, str, bool]] = {
     "bastion": ("bastion.mode", "BastionMode", False),
     "lantern": ("lantern.mode", "LanternMode", False),
 }
-# Ember is not here: its `audio_events` name clips that only its own host loads from files (app/ember_host.mojo), so the
-# engine's shell stops at app_set_mode ("event `jump`: unknown clip `jump`"); the gaps that keep Ember on its own host
-# are in docs/skill-games.md. Its state() and reset() are built (the module compiles into the engine's shell) but run
-# only through scripts/ember_check.mjs.
+# Ember is not in the default list yet: its `audio_events` name clips that only its own host loads from files
+# (app/ember_host.mojo), so the pinned engine's shell stops at app_set_mode ("event `jump`: unknown clip `jump`").
+# ludens-engine #390 lets those events wait for their clips; until deps.lock reaches it, HOOK_EMBER=1 with HOOK_ENGINE
+# pointing at an engine that has it adds Ember (11/11 checks against ludens-engine PR for #390).
+if os.environ.get("HOOK_EMBER"):
+    GAMES["ember"] = ("ember.mode", "EmberMode", True)
 
 SEED_A = 12345
 SEED_B = 987654321
@@ -86,27 +89,34 @@ def quiet_tick(script: list[dict], near: int) -> int:
     raise SystemExit("hook_check: the key script leaves no quiet tick for the reset check")
 
 
-def main_source(module: str, struct: str) -> str:
-    """The engine's app/main.mojo with the demo game swapped for `struct` from `module`."""
+def main_source(module: str, struct: str) -> tuple[str, str | None]:
+    """The engine's app/main.mojo with the demo game swapped for `struct` from `module`, and the text of a
+    `shell_game.mojo` beside it when the engine picks its game through that module (ludens-engine after the editor shell:
+    `from shell_game import ShellGame`, found on the include path); None when main.mojo names `DemoMode` itself."""
     src = (ENGINE / "app" / "main.mojo").read_text()
+    if re.search(r"^from shell_game import ShellGame", src, re.M):
+        return src, f"from {module} import {struct}\n\ncomptime ShellGame = {struct}\n"
     imp = "from game.demo_mode import DemoMode"
     if imp not in src:
-        raise SystemExit("hook_check: the pinned engine's app/main.mojo no longer imports DemoMode")
+        raise SystemExit("hook_check: the engine's app/main.mojo imports neither shell_game nor DemoMode")
     src = src.replace(imp, f"{imp}\nfrom {module} import {struct}", 1)
     app = re.search(r"^comptime App = AppOf\[DemoMode,", src, re.M)
     if app is None:
-        raise SystemExit("hook_check: the pinned engine's app/main.mojo no longer builds App from DemoMode")
-    return src[: app.start()] + f"comptime App = AppOf[{struct}," + src[app.end():]
+        raise SystemExit("hook_check: the engine's app/main.mojo no longer builds App from DemoMode")
+    return src[: app.start()] + f"comptime App = AppOf[{struct}," + src[app.end():], None
 
 
 def build(game: str, out: Path) -> Path:
     module, struct, _ = GAMES[game]
     d = out / game
     d.mkdir(parents=True, exist_ok=True)
-    (d / "main.mojo").write_text(main_source(module, struct))
+    main, shell_game = main_source(module, struct)
+    (d / "main.mojo").write_text(main)
+    if shell_game is not None:
+        (d / "shell_game.mojo").write_text(shell_game)
     wasm = d / f"{game}.wasm"
     libs = [str(CORE), str(WGPU), str(MA), str(ENGINE), "."]
-    inc = [str(CORE), str(WGPU), str(MA), str(MA / "examples" / "web"), str(ENGINE), "."]
+    inc = [str(d), str(CORE), str(WGPU), str(MA), str(MA / "examples" / "web"), str(ENGINE), "."]
     cmd = [sys.executable, "-m", "ludens_wasm_rt.build_wasm"]
     for lib in libs:
         cmd += ["--lib", lib]
