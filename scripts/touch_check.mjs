@@ -4,7 +4,8 @@
 //   node scripts/touch_check.mjs <chrome> <url> [timeout_s]
 //
 // The stick (bottom-left) is dragged up and right: the host must receive W and D pressed, and both released when the
-// finger lifts. Jump (bottom-right) and R are tapped: each must reach the host as a press and then a release. Events
+// finger lifts. Jump (bottom-right) and R are tapped: each must reach the host as a press and then a release. A drag on
+// the canvas away from the controls turns the camera (the look, #146), alone and while the stick is held. Events
 // are taken at the host's own input entry (window.host.x.playground_host_input), so the check covers pad -> host.
 // Three runs in a row must pass. Prints one line per check; exits non-zero on any failure.
 import { spawn } from 'node:child_process';
@@ -116,6 +117,41 @@ for (let run = 1; run <= 3; run++) {
   await sleep(50);
   const reset = await take();
   check('R tap sends R press, then release', pressed(reset, KEY.R) && released(reset, KEY.R), JSON.stringify(reset));
+
+  // 4. Look (#146): a drag that starts on the canvas, away from every control, turns the camera by 0.006 rad a pixel
+  // (frontier/world.mojo begin_frame); lifting the finger ends the turn. Then the stick and a look drag at once, two
+  // fingers: both reach the host.
+  const yaw = () => js('window.host.x.playground_host_frontier_stat(window.host.app, 10)');
+  const settle = async () => { let a = await yaw(); for (let i = 0; i < 20; i++) { await sleep(150); const b = await yaw(); if (b === a) return b; a = b; } return a; };
+  // the canvas's centre (in portrait the canvas is the top 393 x 221; the controls and the HUD buttons are below it)
+  const lookAt = JSON.parse(await js("(() => { const r = document.getElementById('canvas').getBoundingClientRect(); return JSON.stringify([Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]); })()"));
+  const yawA = await settle();
+  await touch('touchStart', [lookAt]);
+  for (let k = 1; k <= 5; k++) { await touch('touchMove', [[lookAt[0] + 30 * k, lookAt[1]]]); await sleep(30); }
+  await sleep(150);
+  await touch('touchEnd');
+  const yawB = await settle();
+  const turned = yawB - yawA; // 150 px right: yaw -= 150 * 0.006 rad = -900 mrad
+  console.log(`run ${run}: look drag 150 px right at ${lookAt}: yaw ${yawA} -> ${yawB} mrad (${turned}, expected -900)`);
+  if (Math.abs(turned + 900) > 90) await diagnose(lookAt);
+  check('a 150 px look drag turns the camera by 150 x 0.006 rad within 10 %', Math.abs(turned + 900) <= 90, `yaw ${yawA} -> ${yawB} mrad`);
+  check('the look drag sends no key', (await take()).length === 0);
+  await sleep(300);
+  check('after the finger lifts the camera stays', Math.abs((await settle()) - yawB) <= 1, `yaw ${yawB} -> ${await yaw()}`);
+  // two fingers: the stick held right while another finger turns the camera left
+  const yawC = await settle();
+  await touch('touchStart', [start]);
+  await touch('touchMove', [[start[0] + 60, start[1]]]);
+  await touch('touchStart', [[start[0] + 60, start[1]], lookAt]);
+  for (let k = 1; k <= 5; k++) { await touch('touchMove', [[start[0] + 60, start[1]], [lookAt[0] - 20 * k, lookAt[1]]]); await sleep(30); }
+  await sleep(150);
+  const both = await take();
+  await touch('touchEnd');
+  const yawD = await settle();
+  console.log(`run ${run}: two fingers, look 100 px left: yaw ${yawC} -> ${yawD} mrad (${yawD - yawC}, expected +600)`);
+  check('two fingers: the stick presses D while the other finger looks', pressed(both, KEY.D), JSON.stringify(both));
+  check('two fingers: a 100 px look left turns the camera by +600 mrad within 10 %', Math.abs((yawD - yawC) - 600) <= 60, `yaw ${yawC} -> ${yawD} mrad`);
+  check('two fingers: lifting both releases D', released(await take(), KEY.D));
 
   check('no page exceptions', pageErrors.length === 0, pageErrors.join(' | '));
   if (!results.every(Boolean)) allOk = false;

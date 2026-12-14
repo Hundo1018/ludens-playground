@@ -3,18 +3,20 @@
 // Headless Chrome on a software WebGPU adapter. Each case is a fresh page with ?offscreen&bench (every frame drawn),
 // ?fixeddt=144 (every frame advances 1/144 s: a 144 Hz display's ticks and alphas, whatever the real frame time) and
 // ?drawnlog (the page keeps each frame's playground_host_drawn values). The player walks forward with W.
-// usage: node scripts/interp_check.mjs <chrome> <base url, no query> [timeout_s] [crowd sizes, comma separated]
+// usage: node scripts/interp_check.mjs <chrome> <base url, no query> [timeout_s] [crowd sizes, comma separated; a size
+// ending in w runs that crowd in the Worker (?crowdworker, #146)]
 // Per case it prints the frames where the drawn camera or the drawn player did not move, the ticks per frame, and the
 // cost: ns spent interpolating in the draw (scene, player, camera, figure, town, crowd) and ns in the loop's advance.
 // Checks: with interpolation no walking frame leaves the camera or the player where it was; without it some do (the
-// frames that ran no tick), so the check would see a regression to the old drawing.
+// frames that ran no tick), so the check would see a regression to the old drawing. With a crowd, the same for the
+// crowd's drawn positions (their sums, playground_host_drawn 10 and 11), in the page's crowd and in the Worker's.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [chrome, base, timeoutS = '900', crowdArg = '0,100,2000'] = process.argv.slice(2);
-const crowds = crowdArg.split(',').map(Number);
+const crowds = crowdArg.split(',').map((c) => ({ n: Number(c.replace('w', '')), worker: c.endsWith('w') }));
 const HZ = 144;
 const FRAMES = 300; // measured frames per case, after SETTLE frames of walking
 const SETTLE = 30;
@@ -43,9 +45,11 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 await send('Runtime.enable');
 await send('Page.enable');
 
-async function run(crowd, interp) {
+async function run(c, interp) {
+  const crowd = c.n + (c.worker ? ' (worker)' : '');
   let q = `?offscreen&bench&fixeddt=${HZ}&drawnlog`;
-  if (crowd > 0) q += `&crowd=${crowd}`;
+  if (c.n > 0) q += `&crowd=${c.n}`;
+  if (c.worker) q += '&crowdworker';
   if (!interp) q += '&nointerp';
   await send('Page.navigate', { url: base + q });
   await sleep(500);
@@ -58,10 +62,25 @@ async function run(crowd, interp) {
   await key('keyup', 'KeyW');
   const rows = (await js(`window.host.drawn.slice(${start + SETTLE}, ${start + SETTLE + FRAMES + 1})`)) || [];
   const moved = (r0, r1, o) => Math.hypot(r1[o] - r0[o], r1[o + 1] - r0[o + 1], r1[o + 2] - r0[o + 2]) >= EPS;
-  let camStill = 0; let playerStill = 0;
+  let camStill = 0; let playerStill = 0; let crowdStill = 0;
+  // #146: the skinned poses (slot 15 the three characters' palette hash, 16-18 the crowd's, the town's and the IK men's
+  // palette sums); the same value in two frames is a pose that did not move
+  const poseStill = { chars: 0, crowd: 0, town: 0, ik: 0 };
+  const poseSlots = { chars: 15, crowd: 16, town: 17, ik: 18 };
+  // a group counts in a pair of frames only when both drew it (the crowd can be out of view: its sum is then 0)
+  const posePairs = { chars: 0, crowd: 0, town: 0, ik: 0 };
   for (let i = 1; i < rows.length; i++) {
     if (!moved(rows[i - 1], rows[i], 0)) camStill++;
     if (!moved(rows[i - 1], rows[i], 3)) playerStill++;
+    for (const [g, o] of Object.entries(poseSlots)) {
+      if (rows[i][o] === 0 || rows[i - 1][o] === 0) continue;
+      posePairs[g]++;
+      if (rows[i][o] === rows[i - 1][o]) poseStill[g]++;
+    }
+    if (Math.hypot(rows[i][10] - rows[i - 1][10], rows[i][11] - rows[i - 1][11]) < EPS) {
+      crowdStill++;
+      if (c.worker && interp) console.log(`  still frame ${i}: drawn time ${rows[i][12].toFixed(3)}, replies at ticks ${rows[i][14]} .. ${rows[i][13]}, alpha ${rows[i][7].toFixed(3)}`);
+    }
   }
   const n = rows.length - 1;
   const ticks = rows.slice(1).reduce((a, r) => a + r[8], 0);
@@ -69,7 +88,8 @@ async function run(crowd, interp) {
   const advNs = rows.slice(1).map((r) => r[9]);
   const advTick = rows.slice(1).filter((r) => r[8] > 0).map((r) => r[9]);
   const walked = rows.length > 1 ? Math.hypot(rows[n][3] - rows[0][3], rows[n][5] - rows[0][5]) : 0;
-  return { crowd, interp, n, camStill, playerStill, ticks, walked, interpNs, advNs, advTick };
+  const crowdRows = await js('window.host.crowdRows || 0');
+  return { crowd, hasCrowd: c.n > 0, worker: c.worker, interp, n, camStill, playerStill, crowdStill, poseStill, posePairs, crowdRows, ticks, walked, interpNs, advNs, advTick };
 }
 
 const results = [];
@@ -77,8 +97,9 @@ for (const crowd of crowds) {
   for (const interp of [false, true]) {
     const r = await run(crowd, interp);
     results.push(r);
-    console.log(`crowd ${crowd}, interpolation ${interp ? 'on ' : 'off'}: ${r.n} frames at ${HZ} Hz, ${r.ticks} ticks, walked ${r.walked.toFixed(2)} m; ` +
-      `camera still in ${r.camStill}, player still in ${r.playerStill}; ` +
+    console.log(`crowd ${r.crowd}, interpolation ${interp ? 'on ' : 'off'}: ${r.n} frames at ${HZ} Hz, ${r.ticks} ticks, walked ${r.walked.toFixed(2)} m; ` +
+      `camera still in ${r.camStill}, player still in ${r.playerStill}, crowd still in ${r.hasCrowd ? r.crowdStill : '-'}${r.worker ? ` (worker replies ${r.crowdRows})` : ''}; ` +
+      `poses still in: ${Object.keys(r.poseStill).map((g) => `${g} ${r.poseStill[g]} of ${r.posePairs[g]}`).join(', ')}; ` +
       `interpolation ns per frame median ${quantile(r.interpNs, 0.5).toFixed(0)}, p95 ${quantile(r.interpNs, 0.95).toFixed(0)}, mean ${mean(r.interpNs).toFixed(0)}; ` +
       `advance ns per frame mean ${mean(r.advNs).toFixed(0)}, on tick frames median ${quantile(r.advTick, 0.5).toFixed(0)}`);
   }
@@ -90,8 +111,14 @@ for (const r of results) {
   need(Math.abs(r.ticks - (FRAMES * 60) / HZ) <= 2, `${tag}: 60 ticks a second at ${HZ} Hz (${r.ticks} ticks in ${FRAMES} frames)`);
   if (r.interp) {
     need(r.camStill === 0 && r.playerStill === 0, `${tag}: the camera and the player move in every frame (still: camera ${r.camStill}, player ${r.playerStill})`);
+    if (r.hasCrowd) need(r.crowdStill === 0, `${tag}: the crowd moves in every frame (still in ${r.crowdStill})`);
+    need(r.posePairs.chars === r.n && r.posePairs.town === r.n && r.posePairs.ik === r.n, `${tag}: the characters, the town and the IK men are drawn in every frame (${JSON.stringify(r.posePairs)})`);
+    if (r.hasCrowd) need(r.posePairs.crowd >= 30, `${tag}: the crowd's poses are drawn in 30 frame pairs or more (${r.posePairs.crowd})`);
+    for (const g of Object.keys(r.poseStill)) need(r.poseStill[g] === 0, `${tag}: the ${g} poses change in every frame they are drawn (still in ${r.poseStill[g]} of ${r.posePairs[g]})`);
   } else {
+    need(r.poseStill.chars > 0, `${tag}: a held 30 fps clip frame leaves the characters' pose still in some frames (${r.poseStill.chars})`);
     need(r.playerStill > 0, `${tag}: the latest tick drawn as it is leaves the player still in frames without a tick (${r.playerStill})`);
+    if (r.hasCrowd) need(r.crowdStill > 0, `${tag}: the crowd drawn as it is stands still in frames without a step (${r.crowdStill})`);
   }
 }
 { const pageErr = await js('window.host.error'); need(pageErr === '', `no page error (${pageErr || 'none'})`); }
