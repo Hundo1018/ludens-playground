@@ -31,5 +31,9 @@ Not used: kenney.nl directly (403 from the build environment; the same packs are
 - Only the sources above, or others that are CC0 or CC-BY 4.0 and recorded with a URL and a licence, may be added.
 - Each asset gets a line in `assets/manifest.toml` with `url`, `sha256`, `license`, `author`, `source_page`.
 - `assets/CREDITS.md` is generated from the manifest, never edited by hand. A CC-BY asset without an author fails the build.
+- `assets/shipped.toml` (written by `scripts/shipped_assets.py` from the manifest, checked in CI with `--check`) lists every
+  asset file the sites ship with its license; ludens-engine's `scripts/third_party.py` puts it in each site's
+  `THIRD_PARTY_NOTICES.txt` ("Game assets") and fails a build that ships a file no entry matches (ludens-engine #219,
+  #151). A new shipped file needs a line in that script's `build()`. License texts are in `assets/licenses/`.
 - Hand-written code covers: shaders and lighting, scene layout, collision shapes that the player does not see, debug drawing,
   HUD layout, and the simulation's own shapes (cloth, rope, soft body). Anything a player sees as art comes from the manifest.
