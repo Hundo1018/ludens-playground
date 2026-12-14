@@ -1,6 +1,6 @@
 // The Ember page: loads ember.wasm (app/ember_host.mojo) with the engine's JavaScript runtime, hands it the atlas, the
-// font, four textures, 41 clips and 5 music tracks, forwards keyboard, gamepad and touch as the events the engine's
-// action map reads, plays the host's mix through an AudioWorklet, and keeps the save in localStorage.
+// font, four textures, 41 clips, 3 streamed music tracks and the 4 layers of the fight rooms' loop, forwards keyboard,
+// gamepad and touch as the events the engine's action map reads, plays the host's mix through an AudioWorklet, and keeps the save in localStorage.
 // Plain JavaScript: the page has no build step.
 import { instantiate } from "./host.mjs";
 import { createImports as wgpuImports } from "./webgpu_host.mjs";
@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search);
 const canvas = document.getElementById("canvas");
 if (params.has("w") && params.has("h")) { canvas.width = Number(params.get("w")); canvas.height = Number(params.get("h")); }
 const stats = (window.host = { frames: 0, error: "", frameMs: 0, app: 0n, rt: null, x: null, art: false, font: false, textures: 0,
-  clips: 0, tracks: 0, audioReady: false, audioPlayed: 0, audioUnderruns: 0, times: [], intervals: [], haptics: 0, saves: 0 });
+  clips: 0, tracks: 0, layers: 0, audioReady: false, audioPlayed: 0, audioUnderruns: 0, times: [], intervals: [], haptics: 0, saves: 0 });
 const fail = (e) => { stats.error = String(e); document.getElementById("log").textContent = String(e); };
 
 // GLFW codes (the numbers ludens-engine's keys table gives); pad buttons and axes as game/action_map.mojo reads them
@@ -59,8 +59,12 @@ async function boot() {
     })));
     if (x.ember_audio_ready(app) !== 0) throw new Error("ember_audio_ready failed");
     stats.audioReady = true;
-    for (let i = 0; i < audio.tracks.length; i++) {
-      await asset(audio.tracks[i].name + ".mp3").then((b) => { give(b, (p, n) => x.ember_load_track(app, i, p, n)); stats.tracks++; });
+    for (const t of audio.tracks) {
+      await asset(t.name + ".mp3").then((b) => { give(b, (p, n) => x.ember_load_track(app, t.index, p, n)); stats.tracks++; });
+    }
+    // the layered loop of the fight rooms: four FLAC layers, each decoded once into the mixer's music (#131)
+    for (let i = 0; i < audio.layers.length; i++) {
+      await asset(audio.layers[i].name + ".flac").then((b) => { give(b, (p, n) => x.ember_load_layer(app, i, p, n)); stats.layers++; });
     }
   })().catch(fail);
   stats.audioLoaded = audioLoaded;

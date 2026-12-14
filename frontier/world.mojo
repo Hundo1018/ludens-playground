@@ -628,6 +628,9 @@ struct Frontier(Movable):
                 culled += 1
                 continue
             out.append(w.copy())
+        # the moving set pieces below (fragments, pendulum, rope, banner, knocked-down figure) are culled like the rest:
+        # before #145 they were always drawn, so the camp's banner cells showed in every view of the town
+        var n_fixed = len(out)
         # the quarry wall's fragments, each drawn at its own pose (plan card 2a: a box per fragment)
         if self.world.fracture_on:
             for i in range(self.world.fracture.fragments()):
@@ -679,10 +682,33 @@ struct Frontier(Movable):
             var half = self.rag_spec.half[i]
             out.append(tex(DrawItem(1 if self.rag_spec.kind[i] == RAG_SPHERE else 0, rs.pos, Float64(rs.rot.x), Float64(rs.rot.y), Float64(rs.rot.z), Float64(rs.rot.w),
                                 half, Vec3(1.0, 0.45, 0.4, 0.0)), LAYER_HESSIAN))
+        if self.culling:
+            var kept = List[DrawItem]()
+            for i in range(len(out)):
+                if i < n_fixed or self._item_visible(fr, out[i]):
+                    kept.append(out[i].copy())
+                else:
+                    culled += 1
+            out = kept^
         # the player is drawn by the host as a skinned character (plan W3), not here
         self.drawn = len(out)
         self.culled = culled
         return out^
+
+    def _item_visible(self, fr: Frustum, it: DrawItem) -> Bool:
+        """Frustum test of one set-piece item: its bounding sphere, or for the banner's dynamic mesh (drawn at the
+        origin, its vertices the cloth's particles) the sphere round those particles."""
+        if it.mesh_id >= 0 and it.mesh_id == self.flag_mesh and self.flag:
+            ref xs = self.flag.value().x
+            var lo = xs[0]
+            var hi = xs[0]
+            for p in xs:
+                for k in range(3):
+                    lo[k] = min(lo[k], p[k])
+                    hi[k] = max(hi[k], p[k])
+            return fr.aabb_visible(lo, hi)
+        var h = it.half
+        return fr.sphere_visible(it.pos, sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]))
 
     def flag_positions(self) -> List[Float32]:
         """The banner's particle positions, 3 floats each (empty before the camp is built)."""
