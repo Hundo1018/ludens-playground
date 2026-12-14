@@ -17,6 +17,15 @@ from ui.draw import Color, DrawList
 from ui.geom import Rect
 
 
+def _num(v: Float64) -> String:
+    """A number for `state()`: `String(Float64)`, so equal states give equal text (ludens-engine docs/automation.md)."""
+    return String(v)
+
+
+def _vec(v: Vec3) -> String:
+    return "[" + _num(Float64(v[0])) + "," + _num(Float64(v[1])) + "," + _num(Float64(v[2])) + "]"
+
+
 def _dir(intent: Intent) -> Tuple[Int, Int]:
     """The tile step of an intent: the larger axis wins; forward is -y on the map (up the screen)."""
     var f = Float64(intent.forward)
@@ -136,3 +145,32 @@ struct DelveMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.game.hash()
+
+    def state(self) -> String:
+        """The run as JSON (ludens-engine #115, `window.game.state()`): seed, floor, turns, the player's tile and hit
+        points, kills, the deepest floor, deaths, the stairs, the monsters left alive, the hash."""
+        var g = self.game.copy_stats()
+        var alive = 0
+        for i in range(1, len(self.game.actors)):
+            if self.game.actors[i].hp > 0:
+                alive += 1
+        var p = self.game.actors[0]
+        return (
+            '{"seed":"' + String(self.seed) + '","floor":' + String(g[0]) + ',"turns":' + String(self.game.turns)
+            + ',"hp":' + String(g[1]) + ',"kills":' + String(g[2]) + ',"deepest":' + String(g[3]) + ',"deaths":'
+            + String(self.game.deaths) + ',"player":[' + String(p.x) + "," + String(p.y) + '],"stairs":['
+            + String(self.game.stairs_x) + "," + String(self.game.stairs_y) + '],"monsters":' + String(alive)
+            + ',"hash":"' + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start a run (ludens-engine #115): seed 0 is the game's fixed run (run seed 1, what it starts with), any other
+        seed is the run seed itself (delve/delve.mojo draws every floor and every combat roll from it). One dungeon,
+        so the only scene is the default \"\"."""
+        if scene.byte_length() > 0:
+            raise Error("delve: no scene `" + scene + "` (one dungeon: use \"\")")
+        self.seed = 1 if seed == 0 else seed
+        self.game = Delve(self.seed)
+        self.frames = 0
+        self.held = False
+        return True

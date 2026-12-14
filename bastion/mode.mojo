@@ -14,6 +14,15 @@ from procedural.camera_math import CameraPose, look_rotation
 from ui.draw import Color, DrawList
 from ui.geom import Rect
 
+
+def _num(v: Float64) -> String:
+    """A number for `state()`: `String(Float64)`, so equal states give equal text (ludens-engine docs/automation.md)."""
+    return String(v)
+
+
+def _vec(v: Vec3) -> String:
+    return "[" + _num(Float64(v[0])) + "," + _num(Float64(v[1])) + "," + _num(Float64(v[2])) + "]"
+
 comptime TICK_S: Float64 = 1.0 / 30.0  # TICK in Float64: wall time is Float64, Real is Float32
 
 
@@ -137,3 +146,35 @@ struct BastionMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.game.hash()
+
+    def state(self) -> String:
+        """The defence as JSON (ludens-engine #115): tick, waves started, gold, lives, kills, leaks, shots, refused
+        placements, towers, enemies alive, the cursor cell, the hash."""
+        var alive = 0
+        for e in self.game.enemies:
+            if e.alive:
+                alive += 1
+        return (
+            '{"tick":' + String(self.game.tick_n) + ',"wave":' + String(self.game.wave) + ',"gold":' + String(self.game.gold)
+            + ',"lives":' + String(self.game.lives) + ',"kills":' + String(self.game.kills) + ',"leaks":' + String(self.game.leaks)
+            + ',"shots":' + String(self.game.shots) + ',"refused":' + String(self.game.refused) + ',"towers":'
+            + String(len(self.game.towers)) + ',"enemies":' + String(alive) + ',"cursor":[' + String(self.cx) + ","
+            + String(self.cy) + '],"hash":"' + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start over (ludens-engine #115). Bastion has one level and no random draws, so only seed 0 and the default scene
+        exist; any other seed or scene is an error rather than a run that silently ignores it."""
+        if scene.byte_length() > 0:
+            raise Error("bastion: no scene `" + scene + "` (the game has one level: use \"\")")
+        if seed != 0:
+            raise Error("bastion: seed " + String(seed) + ": the game draws nothing at random, so only seed 0 exists")
+        self.game = Bastion()
+        self.acc = 0
+        self.cx = 2
+        self.cy = 2
+        self.held = False
+        self.last_build_tick = -1000
+        self.frames = 0
+        return True
+
