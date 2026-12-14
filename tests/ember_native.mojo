@@ -12,7 +12,7 @@ from ember.ember import Ember, Pad, TICK, JUMP_H, JUMP_T, P_DASH, PH_TALK, PH_PL
 from ember.bot import Bot
 from ember.keeper import Keeper
 from ember.mode import EmberMode, wrap, clip_utf8
-from ember.sound import cue_names, audio_events
+from ember.sound import cue_names, audio_events, layer_mask, layer_level, track_streamed
 from ember.stage import SND_COUNT
 from app.audio_event import parse_events
 
@@ -31,6 +31,13 @@ struct Check:
         else:
             self.failed += 1
             print("FAIL", label)
+
+
+def _bits(x: Int) -> Int:
+    var n = 0
+    for i in range(8):
+        n += (x >> i) & 1
+    return n
 
 
 def main() raises:
@@ -90,8 +97,24 @@ def main() raises:
     var peak_bits = 0
     var saved = List[UInt8]()
     var saved_room = -1
+    var level_ticks = List[Int](length=4, fill=0)  # ticks spent at each fight level of the layered music (#131)
+    var level_changes = 0
+    var last_level = -1
+    var bad_level = 0
     for t in range(3600):
         run.tick(bot.step(run))
+        var lv = run.intensity()
+        if lv < 0 or lv > 3:
+            bad_level += 1
+        else:
+            level_ticks[lv] += 1
+        if run.phase == PH_PLAY and run.alive_foes() == 0 and lv != 0:
+            bad_level += 1
+        if run.engaged_foes() > run.alive_foes():
+            bad_level += 1
+        if lv != last_level:
+            level_changes += 1
+            last_level = lv
         for ev in run.take_events():
             if ev.kind == EV_HIT:
                 hits += 1
@@ -110,6 +133,21 @@ def main() raises:
     c.ok(run.room.index >= 2 and run.kills >= 6, "the bot clears rooms")
     c.ok(kills == run.kills and hits >= 2 * kills, "every kill is an event and takes more than one hit")
     c.ok(peak_foes >= 4 and peak_shots >= 1 and peak_bits >= 3, "enemies, fireballs and embers are ECS entities")
+    print("native ember music levels ticks", level_ticks[0], level_ticks[1], level_ticks[2], level_ticks[3], "changes", level_changes)
+    c.ok(bad_level == 0, "the fight level is 0..3, 0 with no enemy alive, and no more enemies fight than live")
+    c.ok(level_ticks[0] > 0 and level_ticks[1] > 0 and level_ticks[2] > 0 and level_ticks[3] > 0,
+         "the bot's run reaches every fight level of the layered music")
+    c.ok(level_changes >= 6, "the fight level rises and falls more than once (" + String(level_changes) + " changes)")
+    # the layers each level turns on: every level keeps the chords, and each adds one layer to the one below
+    var masks_ok = layer_mask(0) == 1
+    for lv in range(1, 4):
+        var lo = layer_mask(lv - 1)
+        var hi = layer_mask(lv)
+        masks_ok = masks_ok and (hi & lo) == lo and _bits(hi) == _bits(lo) + 1
+    c.ok(masks_ok and layer_mask(-1) == 1 and layer_mask(9) == 15, "each fight level adds one layer over the chords; out-of-range levels clamp")
+    c.ok(layer_level(0, 2) == 1 and layer_level(0, 1) == 0 and layer_level(3, 2) == 3, "the deeper rooms never drop under level 1")
+    c.ok(track_streamed(0) and not track_streamed(1) and not track_streamed(2) and track_streamed(3) and track_streamed(4),
+         "the fight rooms play the layered loop; altar, boss and ending are streams")
     # the same seed and inputs give the same run
     var bot2 = Bot()
     var run2 = Ember(42)

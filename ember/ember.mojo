@@ -636,6 +636,34 @@ struct Ember(Movable):
     def alive_foes(self) -> Int:
         return len(self.foes())
 
+    def engaged_foes(self) -> Int:
+        """Living enemies that are fighting: a ghoul from alert on (alert, chase, wind-up, lunge, recover, hurt), a wizard
+        that is not idle, any seraph."""
+        var n = 0
+        for e in self.foes():
+            ref f = self.ents.get[Foe](e)
+            if f.kind == FOE_SERAPH:
+                n += 1
+            elif f.kind == FOE_WIZARD:
+                if f.state != W_IDLE and f.state != W_ALIVE:
+                    n += 1
+            elif f.state >= G_ALERT:
+                n += 1
+        return n
+
+    def intensity(self) -> Int:
+        """How hard the fight is, 0 to 3, for the layered music (ludens-playground#131): 0 no enemy alive, 1 enemies
+        alive but none fighting, 2 one or two fighting, 3 three or more fighting, or any fighting while the player has
+        one heart left."""
+        if self.phase != PH_PLAY or self.alive_foes() == 0:
+            return 0
+        var n = self.engaged_foes()
+        if n == 0:
+            return 1
+        if n >= 3 or self.hp <= 1:
+            return 3
+        return 2
+
     def shots(self) -> List[Entity]:
         return self.ents.query2[Place, Shot]()
 
