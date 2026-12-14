@@ -378,13 +378,41 @@ struct EmberMode(GameMode):
         return self.game.hash() ^ (self.stage.hash() * 31)
 
     def state(self) -> String:
+        """JSON: run seed, rules and real ticks, room, phase, hp, embers, kills, the feet of the player, the hash."""
+        var f = self.game.pc.feet()
         return (
-            "room " + String(self.game.room.index) + " phase " + String(self.game.phase) + " hp " + String(self.game.hp)
-            + " embers " + String(self.game.embers) + " kills " + String(self.game.kills)
+            '{"seed":' + String(self.seed) + ',"rules_ticks":' + String(self.rules_ticks)
+            + ',"real_ticks":' + String(self.real_ticks) + ',"room":' + String(self.game.room.index)
+            + ',"phase":' + String(self.game.phase) + ',"hp":' + String(self.game.hp)
+            + ',"embers":' + String(self.game.embers) + ',"kills":' + String(self.game.kills)
+            + ',"feet":[' + String(Float64(f[0])) + "," + String(Float64(f[1])) + "]"
+            + ',"attract":' + ("true" if self.attract else "false") + ',"hash":"' + String(self.hash()) + '"}'
         )
 
     def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
-        self.restart(seed)
+        """A new run from `seed` (0 keeps the default seed) with an empty profile, so two resets with the same seed
+        replay the same; Ember has one scene, so any other name raises."""
+        if scene != "":
+            raise Error("ember: no scene named '" + scene + "'")
+        var s = seed if seed != 0 else UInt64(20261209)
+        self.seed = s
+        self.game = Ember(s)
+        self.keeper = Keeper(self.game.flags)
+        self.bot = Bot()
+        self.stage.lens = SIMD[DType.float32, 4](0.0)
+        self.acc = 0
+        self.want_jump = False
+        self.want_attack = False
+        self.want_dash = False
+        self.move_x = 0
+        self.move_y = 0
+        self.jump_held = False
+        self.save_due = False
+        self.rules_ticks = 0
+        self.real_ticks = 0
+        self.frames = 0
+        self.pending = List[Snd]()
+        self._events()
         return True
 
     # ---- the HUD -------------------------------------------------------------------------------------------------------

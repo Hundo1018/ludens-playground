@@ -121,3 +121,27 @@ struct LanternMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.game.hash()
+
+    def state(self) -> String:
+        """The story as JSON (ludens-engine #115): the node, lines read, open choices, the highlighted one, the flags
+        `trust` and `lamp`, whether it ended and which ending ("" while playing), the hash."""
+        return (
+            '{"node":' + String(self.game.st.node) + ',"steps":' + String(self.game.steps) + ',"choices":'
+            + String(len(self.game.options())) + ',"pick":' + String(self.pick) + ',"trust":' + String(self.game.flag("trust"))
+            + ',"lamp":' + String(self.game.flag("lamp")) + ',"done":' + ("true" if self.game.st.done else "false")
+            + ',"ending":"' + self.game.ending() + '","hash":"' + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start over (ludens-engine #115). Lantern has one level and no random draws, so only seed 0 and the default scene
+        exist; any other seed or scene is an error rather than a run that silently ignores it."""
+        if scene.byte_length() > 0:
+            raise Error("lantern: no scene `" + scene + "` (the game has one level: use \"\")")
+        if seed != 0:
+            raise Error("lantern: seed " + String(seed) + ": the game draws nothing at random, so only seed 0 exists")
+        self.game = Lantern()
+        self.pick = 0
+        self.held = False
+        self.frames = 0
+        return True
+

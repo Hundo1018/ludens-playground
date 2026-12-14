@@ -10,7 +10,18 @@ from game.intent import Intent
 from game.loop import run_frame
 from game.mode import GameMode
 from procedural.camera_math import CameraPose
+from geometry.vec import Vec3
+from scheduler.rng import Pcg32
 from ui.draw import DrawList
+
+
+def _num(v: Float64) -> String:
+    """A number for `state()`: `String(Float64)`, so equal states give equal text (ludens-engine docs/automation.md)."""
+    return String(v)
+
+
+def _vec(v: Vec3) -> String:
+    return "[" + _num(Float64(v[0])) + "," + _num(Float64(v[1])) + "," + _num(Float64(v[2])) + "]"
 
 
 struct ArenaMode(GameMode):
@@ -73,3 +84,33 @@ struct ArenaMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.arena.hash()
+
+    def state(self) -> String:
+        """The round as JSON (ludens-engine #115): tick, status, items collected, health, score, hits taken, paused,
+        the player's position and each chaser's, the hash."""
+        var player = String("null")
+        var chasers = String("[")
+        try:
+            player = _vec(self.arena.player_pos())
+            for i in range(len(self.arena.chaser_h)):
+                chasers += ("," if i > 0 else "") + _vec(self.arena.world.state(self.arena.chaser_h[i]).pos)
+        except:
+            pass  # a stale handle: the positions read as far as they went
+        chasers += "]"
+        return (
+            '{"tick":' + String(self.arena.tick) + ',"status":' + String(self.arena.status()) + ',"collected":'
+            + String(self.arena.collected()) + ',"health":' + String(self.arena.health()) + ',"score":' + String(self.arena.score)
+            + ',"hits":' + String(self.arena.hits) + ',"paused":' + ("true" if self.arena.paused() else "false")
+            + ',"player":' + player + ',"chasers":' + chasers + ',"hash":"' + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start a round (ludens-engine #115). Seed 0 is the arena as it always was (its flow generator seeded 20241109);
+        another seed seeds that generator, which picks where each chaser wanders next. One arena: the only scene is \"\"."""
+        if scene.byte_length() > 0:
+            raise Error("arena: no scene `" + scene + "` (one arena: use \"\")")
+        self.arena = Arena()
+        if seed != 0:
+            self.arena.flow.rng = Pcg32.seeded(seed)
+        self.first = True
+        return True

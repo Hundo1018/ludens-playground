@@ -190,10 +190,11 @@ def _mix(h: UInt64, v: UInt64) -> UInt64:
     return (h ^ v) * FNV_PRIME
 
 
-def cell_rng(ix: Int, iz: Int) -> Pcg32:
-    """The generator of one cell (ludens-core's Pcg32), seeded from the cell's coordinates, so a cell's scenery depends
-    only on where it is."""
-    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)))
+def cell_rng(seed: UInt64, ix: Int, iz: Int) -> Pcg32:
+    """The generator of one cell (ludens-core's Pcg32), seeded from the world seed and the cell's coordinates, so a
+    cell's scenery depends only on the seed and where it is. Seed 0 is the fixed world (the basis alone, as before seeds
+    existed, ludens-engine #115)."""
+    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325) ^ seed, UInt64(ix + 1000)), UInt64(iz + 1000)))
 
 
 def cell_span(mut r: Pcg32, lo: Float64, hi: Float64) -> Float64:
@@ -257,6 +258,7 @@ def _cell_item(p00: Vec3, p10: Vec3, p01: Vec3, p11: Vec3, color: Vec3) -> DrawI
 
 
 struct Frontier(Movable):
+    var seed: UInt64  # the world seed: the scenery of every cell (cell_rng); 0 = the fixed world
     var world: EmbedWorld
     var part: WorldPartition
     var spec_color: List[Vec3]  # parallel to part.specs
@@ -293,7 +295,8 @@ struct Frontier(Movable):
     var rag_boxes: Bool  # V5: draw the figure as boxes; the host turns it off when it draws CesiumMan on the bodies
     var fracture_events: Int  # fracture events (bonds broken or fragments evicted) since the start (W7)
 
-    def __init__(out self) raises:
+    def __init__(out self, seed: UInt64 = 0) raises:
+        self.seed = seed
         self.world = EmbedWorld(1.0 / 60.0, G)
         self.part = WorldPartition(CELL, LOAD_R, UNLOAD_R)
         self.spec_color = List[Vec3]()
@@ -338,6 +341,7 @@ struct Frontier(Movable):
         self._build()
 
     def __init__(out self, *, deinit move: Self):
+        self.seed = move.seed
         self.world = move.world^
         self.part = move.part^
         self.spec_color = move.spec_color^
@@ -395,7 +399,7 @@ struct Frontier(Movable):
         var x0 = Float64(ix) * CELL
         var z0 = Float64(iz) * CELL
         var zone = zone_of(x0 + CELL * 0.5, z0 + CELL * 0.5)
-        var rng = cell_rng(ix, iz)
+        var rng = cell_rng(self.seed, ix, iz)
         var base = zone_color(zone)
         if zone == ZONE_HUB:
             # four pillars
