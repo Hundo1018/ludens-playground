@@ -3,7 +3,7 @@
 # and a lag-compensated shot is tested against the targets as the shooter saw them.
 from harness.runner import Suite
 from gameplay.netcode import PlayerInput
-from app.net_frontier import FrontierSim, TargetRing, shot_hits, run_session, run_shot_session, NP
+from app.net_frontier import FrontierSim, TargetScene, shot_hits, run_session, run_shot_session, NP
 from geometry.vec import Real
 
 
@@ -23,28 +23,44 @@ def main() raises:
     # Lag-compensated shots over the link: client 0 shoots at player 1 while showing an older tick (latency), and the
     # server tests the shot at that tick (compensated) and at its own current tick (not compensated).
     var lag = run_shot_session(4, 3, Real(0.1), UInt64(2026), T)
-    print("shot over the lossy link: client 0 shows tick", lag.seen, "server at", lag.now, "| player 1 ahead:", lag.ahead_seen, "mm then", lag.ahead_now, "mm, reach", lag.reach, "mm")
-    s.check(lag.found, "a shot frame exists: client 0 shows an older tick and player 1 has moved away since")
+    print("shot over the lossy link: client 0 shows tick", lag.seen, "server at", lag.now, "| player 1 ahead:", lag.ahead_seen, "mm then", lag.ahead_now, "mm, off the line by", lag.off_now, "mm at", lag.now)
+    s.check(lag.found, "a shot frame exists: client 0 shows an older tick and player 1 has left the shot's line since")
     s.check(lag.found and lag.seen < lag.now, "the shooter's view is behind the server (latency is in the shot)")
-    s.check(lag.found and lag.hit_seen, "the compensated shot (origin and target at the seen tick) hits player 1")
+    s.check(lag.found and lag.hit_seen, "rewind_ray_cast at the seen tick (the compensated shot) hits player 1's collider")
     s.check(lag.found and not lag.hit_now, "the same shot tested at the server's current tick misses: without compensation the hit is lost")
 
-    # Lag-compensated hits: target 0 walks away from the shooter at 100 mm per tick, from z = 2000 mm. The shooter sees
-    # the state of tick 4 (its latency), when the target is 2400 mm away and inside a 2500 mm reach; at tick 10 it is
-    # 3000 mm away and outside.
-    var ring = TargetRing(8)
+    # Lag-compensated hits through ludens-core's rewind_ray_cast: the shooter (player 1) stands at the origin; target 0
+    # walks sideways along +x at 100 mm per tick, 3000 mm ahead. The shooter sees tick 4 (its latency), when the target
+    # is at x = 400 mm, and aims there; by tick 10 it is at x = 1000 mm, 1000 mm off the line, past its 400 mm half width.
+    var ts = TargetScene(2, 8)
     for t in range(11):
         var xs = List[Int]()
         var zs = List[Int]()
+        xs.append(100 * t)
+        zs.append(3000)
         xs.append(0)
-        zs.append(2000 + 100 * t)
-        ring.record(t, xs^, zs^)
-    s.check(shot_hits(ring, 4, 0, 0, 0, 2500, 200), "a shot at the tick the shooter saw (4) hits the target there")
-    s.check(not shot_hits(ring, 10, 0, 0, 0, 2500, 200), "the same shot tested at the current tick (10) misses")
+        zs.append(0)
+        ts.record(t, xs, zs)
+    s.check(shot_hits(ts, 4, 1, 0, 0, 0, 400, 3000), "a shot at the tick the shooter saw (4) hits the target's collider there")
+    s.check(not shot_hits(ts, 10, 1, 0, 0, 0, 400, 3000), "the same shot tested at the current tick (10) misses")
+    # the shooter's own collider is ignored: a shot from inside it still reaches the target
+    s.check(shot_hits(ts, 10, 1, 0, 0, 0, 1000, 3000), "the shooter's own collider does not stop its shot (tick 10, aimed at x = 1000 mm)")
+    # a third collider in the line takes the hit first
+    var ts3 = TargetScene(3, 8)
+    var bx = List[Int]()
+    var bz = List[Int]()
+    bx.append(0)
+    bz.append(3000)
+    bx.append(0)
+    bz.append(0)
+    bx.append(0)
+    bz.append(1500)
+    ts3.record(0, bx, bz)
+    s.check(not shot_hits(ts3, 0, 1, 0, 0, 0, 0, 3000), "a player standing in the line takes the shot, not the target behind it")
     # capacity 8 and ticks 0..10 recorded: tick 2 shares slot 2 with tick 10, so it has left the ring
     var raised = False
     try:
-        _ = shot_hits(ring, 2, 0, 0, 0, 2500, 200)
+        _ = shot_hits(ts, 2, 1, 0, 0, 0, 400, 3000)
     except:
         raised = True
     s.check(raised, "a shooter older than the history (tick 2 after tick 10) is refused, not tested against the wrong pose")

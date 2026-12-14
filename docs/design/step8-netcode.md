@@ -55,19 +55,19 @@ Built:
 - `app/net_frontier.mojo`: `FrontierSim` implements ludens-core's `NetSim`: N players on the floor, positions in integer
   millimetres (exact on native and wasm), FNV hash, byte save and load. `run_session` runs one server and N clients over
   `SimLink`s (up and down), as ludens-core's own test does.
-- `TargetRing` and `shot_hits`: a lag-compensated shot tested at the tick the shooter saw. It raises when that tick has
-  left the ring.
-- `tests/frontier_net_native.mojo`: 7/7. A clean link (latency 3) and a bad one (latency 4, jitter 3, 10 % loss) both
+- `TargetScene` and `shot_hits` (#147): each player is a standing box collider (0.8 x 1.8 x 0.8 m) in a ludens-core
+  `ContactScene6`; every tick the server teleports them to the sim's positions and records `query_poses()` in a
+  `PoseRing`. A shot is ludens-core's `rewind_ray_cast` at the tick the shooter saw, the shooter's own collider ignored;
+  it raises when that tick has left the ring. Until #147 this was a hand-written ring of positions and a reach test.
+- `tests/frontier_net_native.mojo`: 13/13 (2026-12-14). A clean link (latency 3) and a bad one (latency 4, jitter 3, 10 % loss) both
   reach tick 120 on every client and equal the reference run's hash on every client and the server. Shot checks: a shot
-  at tick 4 hits, the same shot at tick 10 misses, tick 2 (left the ring) is refused.
+  at tick 4 hits, the same shot at tick 10 misses, a shot from inside the shooter's own collider still hits, a player in
+  the line takes the shot instead of the target behind it, tick 2 (left the ring) is refused.
 - Page: `playground_host_net_check` runs the lossy session in wasm and returns the reference hash modulo 1000000007;
   `host_check` compares it with native: 765407476 on both.
 
 Deviations from the plan text:
 
-- Lag compensation is `shot_hits` in the playground, not the engine's `rewind_ray_cast`. That function needs a
-  `ContactScene6` of colliders; the Frontier's world has positions only. The history ring and the raise-when-evicted rule
-  are the same idea.
 - The page runs the session as a check, with no on-screen netcode. The client's view on the page is not wired to the
   crowd or the players yet. That is the next step after this one.
 
@@ -77,9 +77,13 @@ or characters in the state). The crowd from step 7 is not part of the networked 
 ## Lag-compensated shots over the link (added 2026-11-14)
 
 - `run_shot_session` runs the same server and three clients over the lossy links (latency 4, jitter 3, 10 % loss). The
-  server records every player's position on every tick into a `TargetRing` (capacity 64). Client 0 shoots at player 1
-  from its own position on the first frame where it shows an older tick (`seen`) and player 1 has moved away since.
-- Measured (one run, seed 2026): client 0 showed tick 15 while the server was at 23. Player 1 was 1250 mm ahead at tick 15
+  server records every player's collider pose on every tick (`TargetScene`, capacity 64). Client 0 aims at player 1 as
+  its snapshot of tick `seen` shows it, on the first frame where the server is ahead (`now`), player 1 has left the
+  shot's line by more than 600 mm by `now` and player 2 is not within 600 mm of the line at `seen`.
+- Measured with `rewind_ray_cast` (2026-12-14, seed 2026): client 0 showed tick 9 while the server was at 15; player 1
+  was 8381 mm away at 9 and 5590 mm at 15, 894 mm off the line at 15. The shot at tick 9 hits player 1's collider; at
+  15 it misses. At line 430's link (latency 9, jitter 2, no loss, seed 55): tick 6 seen, server at 16, hit and miss.
+- Measured with the earlier reach test (one run, seed 2026): client 0 showed tick 15 while the server was at 23. Player 1 was 1250 mm ahead at tick 15
   and 2500 mm ahead at tick 23; the reach is 1875 mm. The compensated shot (origin and target at tick 15) hits; the same
   shot at tick 23 misses.
 - The earlier shot checks in `tests/frontier_net_native.mojo` (tick 4 hits, tick 10 misses, tick 2 refused) use a ring
