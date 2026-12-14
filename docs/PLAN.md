@@ -142,7 +142,7 @@ W2, W1, W3, then W4 with W5, W6, W8, W7, W9, W10, W11. Each step is one PR, stac
 | W4a crowd loop | #66 | merged |
 | W4b town in TOWN zone | #67 | merged |
 | W5 hub pillars for the crowd | #68 | merged; no green CI run on its exact head (the content was unchanged from a green head, and the native test passes 8/8 locally) |
-| W7 physics zone (quarry wall) | #69 | merged; the wall falls and breaks (deviation: a falling wall, not the pendulum; stress 50 Pa) |
+| W7 physics zone (quarry wall) | #69, #83 | merged; #69 made the wall fall and break (a falling wall, stress 50 Pa); #83 (`73e96b4`) put the pendulum back: a 2,000 kg bob on a 9 m hinge breaks the standing wall (reference baseline B1, `docs/reference-baselines.md`) |
 | W9 default view and HUD | #70 | merged |
 | W6 one objective loop | #71 (goals, merged `0271319`), #72 (guard, merged `08a017a`; the browser contact check `scripts/guard_check.mjs` passes in CI, three runs) |
 | W8 sound | #73 | merged (`377125b`); `audio_check` passes in CI (three runs): four effects registered, the goal sound starts once, the worklet is fed with 0 underruns. Verified by counters only; no visual check for sound. |
@@ -179,7 +179,7 @@ Acceptance amended (W4): "0 residents on screen at the hub" measures visibility,
 
 ### Status note
 
-The status table's "done" means the narrowed eight steps. Physics (W7), ray tracing (W10) and the 3b Worker (W11) are open against the original categories, and this section is the work order for them.
+The status table's "done" means the narrowed eight steps; this section is the work order for the original categories. Physics (W7): the pendulum breaks the wall (#83). Ray tracing (W10): the AO grid is traced on the GPU on the page (#119). The 3b Worker (W11): open, the page frame time with 100 members is not lower on the step-7 method (#142).
 
 ## Texture measurement (step 5, hub frame, `?offscreen` on and `?offscreen&notex` off)
 
@@ -200,7 +200,7 @@ Ground tiles (half height at most 0.1 m) now draw on the mesh pass with layer 2 
 ## Audits (plan status)
 
 - Step 6: `host_check` passes M6 on the page: motion matching returns the same 20 indices as native (hash 992661).
-- Step 8: implemented in part. `app/net_frontier.mojo` has `SnapshotServer` over lossy `SimLink`s, lag compensation through `TargetRing` and `shot_hits`. `host_check` passes the netcode session on the page (equal to native). Not yet checked: the prediction-error bound and the three-colour draw named in this plan.
+- Step 8: implemented in part. `app/net_frontier.mojo` has `SnapshotServer` over lossy `SimLink`s, lag compensation through ludens-core's `rewind_ray_cast` on a `ContactScene6` of player colliders (`TargetScene`, `shot_hits`; a hand-written `TargetRing` until #147). `host_check` passes the netcode session on the page (equal to native). Not yet checked: the prediction-error bound and the three-colour draw named in this plan.
 - Stage 2 physics: not a step of this plan. `docs/PLAN.md` has no physics step; it lives in `docs/frontier_plan.md`, which this plan supersedes.
 - Step 7: `SYNC=1` fails in this container; `GPU_SYNC=1` returns frame counts that grow about fivefold per sample, so the timing is environment-limited. The 3b-0 `ecs.World` vs OOP probe is still to run, natively.
 
@@ -213,7 +213,7 @@ Run on `main` (`d8a186c`, ground tiles on the mesh pass), with `?offscreen&notow
 
 ## Step 8 audit (what exists, by grep)
 
-- Present: `SnapshotServer` over lossy `SimLink`s and lag-compensated hits (`app/net_frontier.mojo`, `shot_hits`, `TargetRing`); the page's netcode session equals native (`host_check`).
+- Present: `SnapshotServer` over lossy `SimLink`s and lag-compensated hits (`app/net_frontier.mojo`, `shot_hits` over `rewind_ray_cast` since #147); the page's netcode session equals native (`host_check`).
 - Present in ludens-core only: a rollback and prediction seam (`gameplay/netcode.mojo`, `RollbackPeer`, ROADMAP 17.16). The playground does not use it for a measured prediction error.
 - Absent from the playground: a measured prediction-error bound (the plan's 150 ms check) and the three-colour draw. Neither appears in `app/`, `page/` or `scripts/`.
 
@@ -245,7 +245,7 @@ The three-colour draw is specified in `docs/frontier_plan.md` line 206: server t
 | 5 Rendering | indexed mesh, skinned mesh, textures, triplanar ground, parity; shadows on the mesh pass and the characters (user feedback #5) | engine #64–#68 (#67 static shadow map, #68 skinned receiving); B3 parity on lavapipe; C3 on the page (#146: `host_check` draws the triplanar box face of the engine's `tests/texture_c3_native.mojo` view offscreen and reads its centre, 119 18 18 within 2); #36, #38 page; #48 static shadow pass; #53 skinned casting; pinned to engine `627e63e`; `mesh_shadow_native` 2/2, `shadow_flip_native` 4/4, `shadow_skin_native` 2/2 (skinned and static depth maps agree at 8 texels); receiving: crowd bodies darken 11.1 with receiving vs 2.0 without | done (see Step 5 final) |
 | 6 Characters and motion | CesiumMan, Fox, CMU motion, MotionDB | `host_check` M6: motion matching equals native (hash 992661) | done |
 | 7 Crowd | crowd in ecs.World, instanced skinned draws, HUD backend switch | #40 native 3b-0 numbers; `crowd_native` 5/5; palette guard #51; browser budget on the pinned build with casting, SwiftShader: 0 extra 322.60 ms, 100 extra 819.80 ms, 180 extra 1178.60 ms (Step 7 re-run). docs/design/step7-crowd.md rule (largest count with GPU-inclusive median under 16.7 ms) applied: result on this hardware is 0. No computer folder is usable from this session, so the device count is not measured here. The page's default follows the result: the crowd is off by default and opt-in (app.js, `crowdOn = false`). | Rule applied (docs/design/step7-crowd.md: largest count with GPU-inclusive median under 16.7 ms). On this device no count passes: the empty scene already takes 17.5 to 17.6 ms, so the count is 0. The page's default follows that result (crowd off, `crowdOn = false` in app.js). A GPU device would give its own count under the same rule; none is reachable from this session. |
-| 8 Range networking | server module, SnapshotServer/Client, SimLink, lag-compensated hits, latency controls, three-colour view | `net_frontier.mojo`, `frontier_net_native` 11/11; #41 latency sweep 0 to 150 ms; #43 display error; #46 page sliders; #47 predicted client and three-colour view (`net_predict_native` 10/10 at line 430's link: per-tick predicted error 0 mm, 0 mm after idle, world hash equal at T, 9-tick shot hit and miss; `host_check` netview asserts the same); #52, #55 stress test beyond line 430 (see below); second module: `server.wasm` in a Worker, the page's clients exchange the same bytes with it, `host_check` 45 checks pass (section below) | done |
+| 8 Range networking | server module, SnapshotServer/Client, SimLink, lag-compensated hits, latency controls, three-colour view | `net_frontier.mojo`, `frontier_net_native` 13/13 (lag compensation through ludens-core's `rewind_ray_cast` since #147); #41 latency sweep 0 to 150 ms; #43 display error; #46 page sliders; #47 predicted client and three-colour view (`net_predict_native` 10/10 at line 430's link: per-tick predicted error 0 mm, 0 mm after idle, world hash equal at T, 9-tick shot hit and miss; `host_check` netview asserts the same); #52, #55 stress test beyond line 430 (see below); second module: `server.wasm` in a Worker, the page's clients exchange the same bytes with it, `host_check` 45 checks pass (section below) | done |
 
 Step 8: the line 430 assertions are met in the independent scenario (`FrontierSim`; the predicted error is zero by construction, because each player moves from its own input alone). The three colours come from `docs/frontier_plan.md` lines 204 to 206. The 9-tick lag-compensated hit is tested in `tests/net_predict_native.mojo`. The coupled results are a stress test beyond line 430 (see below).
 Step 5 shadows are not in the literal step 5 text; they come from user feedback #5 and are tracked as their own item.
