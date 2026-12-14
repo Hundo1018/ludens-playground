@@ -4,16 +4,21 @@
 Sources, all CC0 (assets/manifest.toml):
   sound_essential_retro_512       Juhani Junkala, 512 retro effects: movement, blows, bursts, pickups, fanfares
   sound_rpg_sound_pack            artisticdude, RPG Sound Pack: swings, spells, creature voices, the door
-  music_junkala_action_chiptunes  Juhani Junkala, 5 Action Chiptunes: title, three levels, ending
+  music_junkala_action_chiptunes  Juhani Junkala, 5 Action Chiptunes: title, level 3, ending
+  music_glitch_stairs_stems       inthepixel, Glitch Stairs: the loops behind the layered music of the fight rooms
 
 Effects become `<clip>.lsound` (48 kHz mono 16-bit) through ludens-engine's scripts/assets/convert_wav.py at the pinned
 rev. Music becomes `<track>.mp3` (libmp3lame through PyAV, 44.1 kHz stereo, 112 kbit/s): the mixer streams MP3 and
 decodes only the block it renders, so a 75 s track costs its file size in memory, not 28 MB of samples.
+The layered loop of the fight rooms (ludens-playground#131) becomes `layer_<name>.flac`, four layers of 846,336 frames
+(eight bars at 100 BPM, 44.1 kHz stereo, 16-bit, each at 0.35 of its source level): FLAC, because the host decodes each layer once into the mixer's
+`Music` and the layers must stay sample-aligned, and an MP3 adds encoder padding of its own length to each file.
 
 Usage:
   python3 scripts/ember_audio.py [--src build/assets/src] [--out build/ember/assets]
   python3 scripts/ember_audio.py --list          clip name, archive, member
-Writes `audio.json` (clips with frames and peak, tracks with seconds) beside the files; the page loads what it lists."""
+Writes `audio.json` (clips with frames and peak, tracks with their index and seconds, layers with frames) beside the
+files; the page loads what it lists."""
 import argparse
 import io
 import json
@@ -29,6 +34,7 @@ CONVERT = ROOT / "build" / "deps" / "ludens-engine" / "scripts" / "assets" / "co
 RETRO = "essential_retro_512.zip"
 RPG = "rpg_sound_pack.zip"
 MUSIC = "junkala_action_chiptunes.zip"
+STEMS = "glitch_stairs.zip"
 
 # clip name -> (archive, file name inside it without .wav)
 CLIPS = {
@@ -51,7 +57,58 @@ CLIPS = {
     "low": (RETRO, "sfx_lowhealth_alarmloop3"),
 }
 # track name -> title in the archive (Juhani Junkala [Retro Game Music Pack] <title>.wav)
-TRACKS = {"calm": "Title Screen", "fight": "Level 1", "deep": "Level 2", "boss": "Level 3", "end": "Ending"}
+# streamed tracks: name -> (index in ember/stage.mojo TRACK_*, title); 1 fight and 2 deep are the layered loop
+TRACKS = {"calm": (0, "Title Screen"), "boss": (3, "Level 3"), "end": (4, "Ending")}
+# the layered loop, bottom first (ember/sound.mojo layer_name): layer -> the loops joined end to end
+LAYERS = {"layer_chords": ["Chords1", "Chords2"], "layer_drums": ["DrumBass1", "DrumBass2"],
+          "layer_melody": ["Melody1"], "layer_flute": ["Flute1"]}
+LAYER_FRAMES = 846336  # two four-bar loops; Melody1 and Flute1 carry 256 frames more, dropped
+
+
+LAYER_GAIN = 0.35  # each stem peaks at 0.891; scaled so the four together match the streamed tracks' level (rms 0.33)
+
+
+def layer_pcm(z: zipfile.ZipFile, parts: list[str]) -> tuple[bytes, int]:
+    """The loops joined, cut to LAYER_FRAMES, scaled by LAYER_GAIN, as 16-bit stereo PCM at the source rate (44.1 kHz)."""
+    import numpy as np
+
+    chunks = []
+    rate = 0
+    for part in parts:
+        with wave.open(z.open(f"Loops/{part}.wav")) as w:
+            if w.getnchannels() != 2 or w.getsampwidth() != 3:
+                sys.exit(f"ember_audio: Loops/{part}.wav is not 24-bit stereo")
+            rate = w.getframerate()
+            raw = np.frombuffer(w.readframes(w.getnframes()), dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        v = raw[:, 0] | (raw[:, 1] << 8) | (raw[:, 2] << 16)
+        chunks.append(np.where(v >= 1 << 23, v - (1 << 24), v))
+    pcm = np.concatenate(chunks)
+    if len(pcm) // 2 < LAYER_FRAMES:
+        sys.exit(f"ember_audio: {'+'.join(parts)} has {len(pcm) // 2} frames, fewer than {LAYER_FRAMES}")
+    pcm = np.round(pcm[:LAYER_FRAMES * 2] * (LAYER_GAIN / 256.0)).astype("<i2")
+    return pcm.tobytes(), rate
+
+
+def encode_flac(pcm: bytes, rate: int, dest: pathlib.Path) -> None:
+    import av  # PyAV, pinned in ludens-engine's pixi.toml
+    import numpy as np
+
+    out = av.open(str(dest), "w", format="flac")
+    stream = out.add_stream("flac", rate=rate)
+    stream.layout = "stereo"
+    stream.format = "s16"
+    samples = np.frombuffer(pcm, dtype="<i2").reshape(1, -1)
+    step = 4096
+    for start in range(0, samples.shape[1] // 2, step):
+        chunk = samples[:, start * 2:(start + step) * 2]
+        frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(chunk), format="s16", layout="stereo")
+        frame.sample_rate = rate
+        frame.pts = start
+        for p in stream.encode(frame):
+            out.mux(p)
+    for p in stream.encode(None):
+        out.mux(p)
+    out.close()
 
 
 def member(z: zipfile.ZipFile, stem: str) -> str:
@@ -96,7 +153,7 @@ def main() -> int:
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     zips: dict[str, zipfile.ZipFile] = {}
-    for name in (RETRO, RPG, MUSIC):
+    for name in (RETRO, RPG, MUSIC, STEMS):
         p = a.src / name
         if not p.exists():
             sys.exit(f"ember_audio: {p} is missing; run scripts/fetch_assets.py first")
@@ -108,7 +165,7 @@ def main() -> int:
     if not CONVERT.exists():
         sys.exit(f"ember_audio: {CONVERT} is missing; run scripts/deps.sh first")
     a.out.mkdir(parents=True, exist_ok=True)
-    listing = {"clips": [], "tracks": []}
+    listing = {"clips": [], "tracks": [], "layers": []}
     total = 0
     for clip, (arc, stem) in CLIPS.items():
         dest = a.out / f"{clip}.lsound"
@@ -117,13 +174,19 @@ def main() -> int:
         info = lsound_info(dest)
         listing["clips"].append({"name": clip, "frames": info["frames"], "peak": info["peak"]})
         total += dest.stat().st_size
-    for track, title in TRACKS.items():
+    for track, (index, title) in TRACKS.items():
         dest = a.out / f"{track}.mp3"
         seconds = encode_mp3(zips[MUSIC].read(f"Juhani Junkala [Retro Game Music Pack] {title}.wav"), dest)
-        listing["tracks"].append({"name": track, "seconds": round(seconds, 2), "bytes": dest.stat().st_size})
+        listing["tracks"].append({"name": track, "index": index, "seconds": round(seconds, 2), "bytes": dest.stat().st_size})
+        total += dest.stat().st_size
+    for layer, parts in LAYERS.items():
+        dest = a.out / f"{layer}.flac"
+        pcm, rate = layer_pcm(zips[STEMS], parts)
+        encode_flac(pcm, rate, dest)
+        listing["layers"].append({"name": layer, "frames": LAYER_FRAMES, "rate": rate, "bytes": dest.stat().st_size})
         total += dest.stat().st_size
     (a.out / "audio.json").write_text(json.dumps(listing, indent=1) + "\n", encoding="utf-8")
-    print(f"ember_audio: {len(CLIPS)} clips, {len(TRACKS)} tracks, {total} bytes in {a.out}")
+    print(f"ember_audio: {len(CLIPS)} clips, {len(TRACKS)} tracks, {len(LAYERS)} layers, {total} bytes in {a.out}")
     return 0
 
 

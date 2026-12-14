@@ -34,6 +34,10 @@ python3 -c "import sys; sys.path.insert(0, 'build/deps/ludens-engine/scripts'); 
 grep -q "SIL OPEN FONT LICENSE" "$SITE/font-LICENSE.txt" && grep -q "Copyright" "$SITE/font-LICENSE.txt"
 python3 scripts/write_index.py "$SITE/assets" "$SITE/assets/index.json"
 python3 scripts/write_credits_html.py assets/CREDITS.md "$SITE/credits.html"
+# the licenses of the code and font Ember ships (musl, the Ludens components, miniaudio, Noto Sans TC), next to its own
+# page as well as at the site's root (#131: the issue asks for third-party notices with the game)
+python3 build/deps/ludens-engine/scripts/third_party.py web "$SITE" --deps build/deps --assets assets/shipped.toml
+python3 build/deps/ludens-engine/scripts/third_party.py --built "$SITE" --assets assets/shipped.toml
 WGPU=build/deps/wgpu-mojo
 cp "$WGPU/web/webgpu_host.mjs" "$WGPU/web/webgpu_impl.mjs" "$WGPU/web/webgpu_runtime.mjs" "$WGPU/web/webgpu_layout.json" "$SITE/"
 cp "$WGPU/scripts/webgpu_enum_strings.json" "$SITE/"
