@@ -235,6 +235,11 @@ jobs:
           for t in delve hop bastion lantern games_art ember; do
             pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}_native.mojo
           done
+      - name: "Frontier world (streaming, culling, determinism) and the arena's rules, camera, HUD and sound (#145)"
+        run: |
+          for t in frontier_world arena_rules_native arena_camera_native arena_hud_native arena_sfx_native; do
+            pixi run --manifest-path engine/pixi.toml -e wasm bash scripts/test_native.sh tests/${t}.mojo
+          done
       - name: Native and wasm give the same numbers
         run: |
           HOST="$(pixi run --manifest-path engine/pixi.toml -e wasm python3 -c 'import ludens_wasm_rt; print(ludens_wasm_rt.HOST_MJS)')"
