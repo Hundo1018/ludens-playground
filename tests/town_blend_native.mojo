@@ -13,7 +13,7 @@ from harness.runner import Suite
 from app.assets import parse_character, pose_palette_clip, strip_root_xz, Character
 from app.skin_pass import palette_to_mats
 from app.town_motion import TownMotion
-from app.town_blend import TownBlend, local_mats
+from app.town_blend import TownBlend, local_mats, palette_between
 
 
 def read_file(path: String) raises -> List[UInt8]:
@@ -134,6 +134,32 @@ def main() raises:
     print("wrap ticks", n_wr, ": max step without blend", wr_off * 1000, "mm, with", wr_on * 1000, "mm")
     print("blends started", on.blends, "+", on.wraps, "wraps; state hash", h, "switches", tm.switches)
     s.check(same_palette, "blend off: the palette is pose_palette_clip's, bit for bit")
+    # #146: palette_between draws a resident between two ticks: at 0 and 1 the two poses, at 0.5 neither
+    var pa = on.local_pose(0, tm, c)
+    var pb = on.local_pose(1, tm, c)
+    var p0 = palette_between(pa, pb, 0.0, c)
+    var ref_a = on.palette(0, tm, c)
+    var d0 = Float32(0)
+    for i in range(len(ref_a)):
+        d0 = max(d0, abs(p0[i] - ref_a[i]))
+    s.check(d0 < Float32(1e-5), "palette_between at 0 is the first pose's palette (max " + String(d0) + ")")
+    var ref_b = on.palette(1, tm, c)
+    var p1 = palette_between(pa, pb, 1.0, c)
+    var d1 = Float32(0)
+    for i in range(len(ref_b)):
+        d1 = max(d1, abs(p1[i] - ref_b[i]))
+    s.check(d1 < Float32(1e-4), "palette_between at 1 is the second pose's palette (max " + String(d1) + ")")
+    var pm = palette_between(pa, pb, 0.5, c)
+    var da = Float32(0)
+    var db = Float32(0)
+    for i in range(len(pm)):
+        da = max(da, abs(pm[i] - ref_a[i]))
+        db = max(db, abs(pm[i] - ref_b[i]))
+    var dab = Float32(0)
+    for i in range(len(ref_a)):
+        dab = max(dab, abs(ref_a[i] - ref_b[i]))
+    s.check(da > Float32(0.1) * dab and db > Float32(0.1) * dab and da < dab and db < dab,
+            "palette_between at 0.5 is neither pose and nearer each than they are to each other (" + String(da) + ", " + String(db) + " of " + String(dab) + ")")
     s.check(h == 677951162 and tm.switches == 757, "the switch decisions are unchanged (hash " + String(h) + ", " + String(tm.switches) + " switches)")
     s.check(sw_on <= Real(2) * o95, "with the blend, the largest switch step " + String(sw_on * 1000) + " mm <= 2 x the ordinary p95 " + String(o95 * 1000) + " mm")
     s.check(wr_on <= Real(2) * o95, "with the blend, the largest wrap step " + String(wr_on * 1000) + " mm <= 2 x the ordinary p95")

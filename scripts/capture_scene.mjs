@@ -42,6 +42,12 @@ function png(w, h, rgba) {
 }
 
 for (let i = 0; i < 600; i++) { if ((await js('window.host && (window.host.assetsDone || window.host.assets >= 5)')) && (await js('window.host.frames')) >= 10) break; await sleep(100); }
+// ?hold=<n> (#146): the game stops after n frames; capture only once it has, so the frame is of tick n on every machine
+const hold = new URL(url).searchParams.get('hold');
+if (hold !== null) {
+  for (let i = 0; i < Number(timeoutS) * 10 && !((await js('window.host.calls')) > Number(hold) + 2); i++) await sleep(100);
+  console.log('capture-scene: held at frame', hold, 'after', await js('window.host.calls'), 'calls');
+}
 const err = await js('window.host && window.host.error');
 if (err) { console.log('capture-scene: page error: ' + err); done(1); }
 await sleep(1000);

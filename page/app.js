@@ -41,8 +41,8 @@ async function loadAssets(rt, x, app) {
   stats.assetsDone = true;
 }
 
-// W11: the crowd in a Worker. The page sends the pillar boxes once; each frame it asks the worker for one step and its rows,
-// and feeds the rows to the host (playground_host_crowd_feed). One request at a time: a frame with no reply reuses the last rows.
+// W11: the crowd in a Worker. The page sends the pillar boxes once; each frame it asks the worker for the steps the world's
+// ticks owe and its rows, and feeds the rows to the host (playground_host_crowd_feed). One request at a time.
 let crowdWorker = null;
 async function startCrowdWorker(rt, x, app, n) {
   const cnt = x.playground_host_pillar_count(app);
@@ -59,11 +59,15 @@ async function startCrowdWorker(rt, x, app, n) {
   crowdWorker = { call, busy: false, n, rt, x, app };
   stats.crowdWorker = true;
 }
+// #146: the worker takes one step per world tick since the last request (playground_host_crowd_take_due), not one per
+// frame, and the host blends its replies by tick.
 function crowdWorkerFrame() {
   if (!crowdWorker || crowdWorker.busy) return;
   const { call, rt, x, app, n } = crowdWorker;
+  const ticks = x.playground_host_crowd_take_due(app);
+  if (ticks <= 0) return;
   crowdWorker.busy = true;
-  call({ op: "run", ticks: 1 }).then(() => call({ op: "rows" })).then((r) => {
+  call({ op: "run", ticks }).then(() => call({ op: "rows" })).then((r) => {
     if (!r.ok) throw new Error("crowd worker rows: " + r.error);
     const f = new Float32Array(r.rows);
     const s = stageAsset(rt, new Uint8Array(f.buffer));
@@ -158,6 +162,9 @@ async function boot() {
       { id: "jump", key: 32, label: "Jump", size: 76, at: { right: 24, bottom: 24 } },
       { id: "reset", key: 82, label: "R", size: 56, at: { right: 124, bottom: 24 } },
     ],
+    // a drag that starts on no control turns the camera (W1); without this entry the engine's pad ignores such a drag
+    // (ludens-playground#146: the look was wired to padLook but never enabled)
+    look: {},
   };
   const padKey = (code, down) => { (stats.padLog ||= []).push([code, down]); return x.playground_host_input(app, EV_KEY, code, down ? ACTION_PRESS : ACTION_RELEASE, 0, 0, 0); };
   // Camera look (W1): the engine's own forwarding (shell/web/app.ts). The pointer sends button and cursor events; a pad
@@ -167,7 +174,9 @@ async function boot() {
   const DOM_TO_GLFW = [BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT]; // DOM button 0/1/2 = left/middle/right
   let vx = 0, vy = 0, turning = false;
   const padLook = (dx, dy) => {
-    if (!turning) { turning = true; send(EV_MOUSE_BUTTON, BUTTON_LEFT, ACTION_PRESS, 0, vx, vy); }
+    // the cursor is placed before the press: the host's first cursor event carries no movement (it has no previous
+    // position), so without this a phone's first look drag lost its first move (#146: 540 of 900 mrad on a 150 px drag)
+    if (!turning) { turning = true; send(EV_CURSOR_POS, 0, 0, 0, vx, vy); send(EV_MOUSE_BUTTON, BUTTON_LEFT, ACTION_PRESS, 0, vx, vy); }
     vx += dx; vy += dy;
     send(EV_CURSOR_POS, 0, 0, 0, vx, vy);
   };
@@ -194,6 +203,12 @@ async function boot() {
   canvas.addEventListener("pointercancel", pointerUp);
   // The pad shows itself on a coarse pointer (a phone); ?pad forces it on, for the headless touch check.
   stats.pad = mountVirtualPad(canvas, PAD, { key: padKey, look: padLook, lookEnd: padLookEnd }, params.has("pad"));
+  // the engine's action map ignores the mouse until a frame with cursor movement has passed (game/action_map.mojo
+  // `primed`, so a first cursor event does not turn the camera); a phone has no cursor before its first look drag, and
+  // that drag's first frame was dropped (#146). One cursor move with no button held primes it now. ludens-engine #379
+  send(EV_CURSOR_POS, 0, 0, 0, 0, 0);
+  send(EV_CURSOR_POS, 0, 0, 0, 1, 0);
+  vx = 1; vy = 0;
   loadAssets(rt, x, app).then(async () => {
     const index = await fetch("./assets/index.json").then((r) => r.json());
     await loadSounds(rt, x, app, index);
@@ -266,25 +281,31 @@ async function boot() {
   // ?fixeddt=<hz>: every frame advances 1/hz s whatever the real frame time, so a check sees a 144 Hz display's ticks
   // and alphas on any machine (scripts/interp_check.mjs). ?drawnlog keeps each frame's drawn camera and player,
   // interpolation cost, alpha and ticks (playground_host_drawn) in window.host.drawn, up to 4000 frames.
-  const fixedDt = params.has("fixeddt") ? 1 / Number(params.get("fixeddt")) : 0;
+  // ?hold=<n> (#146): after n frames the game stops advancing (dt 0) while the page keeps drawing and capturing, so a
+  // visual check measures the same tick on every machine; it implies ?fixeddt=60 unless fixeddt is given.
+  const holdAt = params.has("hold") ? Number(params.get("hold")) : -1;
+  const fixedDt = params.has("fixeddt") ? 1 / Number(params.get("fixeddt")) : (holdAt >= 0 ? 1 / 60 : 0);
   if (params.has("drawnlog")) stats.drawn = [];
+  stats.calls = 0;
   const frame = (now) => {
     try {
-      const dt = fixedDt > 0 ? fixedDt : Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
+      stats.calls++;
+      let dt = fixedDt > 0 ? fixedDt : Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
+      if (holdAt >= 0 && stats.calls > holdAt) dt = 0;
       const t0 = performance.now();
-      crowdWorkerFrame();
       const r = x.playground_host_frame(app, dt);
+      crowdWorkerFrame(); // after the frame: the request takes this frame's ticks, the reply is in by the next draw
       stats.frameMs = performance.now() - t0;
       x.playground_host_set_frame_ms(app, stats.frameMs);
       if (r < 0) throw new Error("playground_host_frame returned " + r);
       if (r === 1) stats.frames++;
       if (stats.drawn && r === 1 && stats.drawn.length < 4000) {
         const row = [];
-        for (let i = 0; i < 10; i++) row.push(x.playground_host_drawn(app, i));
+        for (let i = 0; i < 19; i++) row.push(x.playground_host_drawn(app, i));
         stats.drawn.push(row);
       }
       // ?at=x,z: a visual check (plan stage checks) moves the player to a point once, after ten frames
-      if (atPoint && stats.frames === 10) x.playground_host_frontier_teleport(app, atPoint[0], atPoint[1]);
+      if (atPoint && (holdAt >= 0 ? stats.calls === 10 : stats.frames === 10)) x.playground_host_frontier_teleport(app, atPoint[0], atPoint[1]);
       requestAnimationFrame(frame);
     } catch (e) { stats.error = String(e); }
   };

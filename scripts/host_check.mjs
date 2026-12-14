@@ -240,6 +240,22 @@ for (let i = 0; i < 400; i++) {
 waited('C2 texture', texT0);
 console.log(`wall texture readback: max channel difference from the converted levels = ${texErr}`);
 need(texErr === 0, `C2: the GPU's mip 0 and mip 4 of layer 1 equal the converted levels (max difference ${texErr})`);
+// C3, on the page (#146; docs/design/step5-rendering.md 1.8): the engine's triplanar box face, seen down -X by the fixed
+// camera of ludens-engine tests/texture_c3_native.mojo; the centre is the first checker cell (200, 30, 30) lit by 0.5947
+const c3Started = await js('window.host.x.playground_host_c3_start(window.host.app)');
+need(c3Started === 0, 'C3: the triplanar box face is drawn offscreen and its readback starts');
+let c3 = -1;
+const c3T0 = performance.now();
+for (let i = 0; i < 2400 && c3Started === 0; i++) {
+  c3 = await js('Number(window.host.x.playground_host_c3_result(window.host.app))');
+  if (c3 !== -1) break;
+  await sleep(25);
+}
+waited('C3 triplanar', c3T0);
+const c3rgb = c3 >= 0 ? [(c3 >> 16) & 255, (c3 >> 8) & 255, c3 & 255] : [-1, -1, -1];
+console.log(`C3 centre rgb ${c3rgb.join(' ')}, expected about 119 18 18 (native, lavapipe: the same bound)`);
+need(c3 >= 0 && Math.abs(c3rgb[0] - 119) <= 2 && Math.abs(c3rgb[1] - 18) <= 2 && Math.abs(c3rgb[2] - 18) <= 2,
+  `C3: the +X face's centre is the first checker cell, lit, within 2 counts (${c3rgb.join(', ')})`);
 const pageError = await js('window.host.error');
 console.log('page error:', JSON.stringify(pageError));
 need(pageError === '', 'no page error');
