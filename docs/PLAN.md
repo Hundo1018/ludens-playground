@@ -140,7 +140,7 @@ W2, W1, W3, then W4 with W5, W6, W8, W7, W9, W10, W11. Each step is one PR, stac
 | W4a crowd loop | #66 | merged |
 | W4b town in TOWN zone | #67 | merged |
 | W5 hub pillars for the crowd | #68 | merged; no green CI run on its exact head (the content was unchanged from a green head, and the native test passes 8/8 locally) |
-| W7 physics zone (quarry wall) | #69 | merged; the wall falls and breaks (deviation: a falling wall, not the pendulum; stress 50 Pa) |
+| W7 physics zone (quarry wall) | #69, #83 | merged; #69 made the wall fall and break (a falling wall, stress 50 Pa); #83 (`73e96b4`) put the pendulum back: a 2,000 kg bob on a 9 m hinge breaks the standing wall (reference baseline B1, `docs/reference-baselines.md`) |
 | W9 default view and HUD | #70 | merged |
 | W6 one objective loop | #71 (goals, merged `0271319`), #72 (guard, merged `08a017a`; the browser contact check `scripts/guard_check.mjs` passes in CI, three runs) |
 | W8 sound | #73 | merged (`377125b`); `audio_check` passes in CI (three runs): four effects registered, the goal sound starts once, the worklet is fed with 0 underruns. Verified by counters only; no visual check for sound. |
@@ -177,7 +177,7 @@ Acceptance amended (W4): "0 residents on screen at the hub" measures visibility,
 
 ### Status note
 
-The status table's "done" means the narrowed eight steps. Physics (W7), ray tracing (W10) and the 3b Worker (W11) are open against the original categories, and this section is the work order for them.
+The status table's "done" means the narrowed eight steps; this section is the work order for the original categories. Physics (W7): the pendulum breaks the wall (#83). Ray tracing (W10): the AO grid is traced on the GPU on the page (#119). The 3b Worker (W11): open, the page frame time with 100 members is not lower on the step-7 method (#142).
 
 ## Texture measurement (step 5, hub frame, `?offscreen` on and `?offscreen&notex` off)
 
