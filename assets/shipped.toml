@@ -509,6 +509,15 @@ license_file = "assets/licenses/CC0-1.0.txt"
 generated = "none"
 
 [[asset]]
+built = "assets/*.flac"
+what = "Ember's layered fight loop: four stems of Glitch Stairs, as FLAC"
+source = "https://opengameart.org/content/glitch-stairs"
+license = "CC0 1.0 Universal (public domain dedication)"
+copyright = "inthepixel"
+license_file = "assets/licenses/CC0-1.0.txt"
+generated = "none"
+
+[[asset]]
 built = "assets/NotoSansTC-Regular-24.lfont"
 what = "HUD and dialogue font: Noto Sans TC Regular, subset, as an SDF atlas (ludens-engine assets/fonts/)"
 source = "https://github.com/notofonts/noto-cjk (ludens-engine assets/fonts/README.md has the download URL)"
