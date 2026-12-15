@@ -670,7 +670,7 @@ struct Host(Movable):
             return interp_ns
         var c = self.cesium.value().copy()
         var f = self.fox.value().copy()
-        var cesium_mat = 1  # V1: CesiumMan's own texture (white until it is uploaded: the engine's layer fallback)
+        var cesium_mat = 1  # LAYER_CESIUM gets no texture (the Cesium logo is not shipped, #144): the engine's white layer fallback
         # #146: with interpolation on, every skinned pose is sampled between the two clip frames around the clock (the clips
         # are 30 fps, the page draws at up to 144 Hz); ?nointerp holds frame floor(clock * fps) as before
         var pal = pose_palette_at(c, self.clock) if lerp_on else pose_palette(c, self.clock)
