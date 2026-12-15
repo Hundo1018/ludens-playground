@@ -105,9 +105,6 @@ def build(manifest: Path = MANIFEST, ember_audio: Path = EMBER_AUDIO) -> list[di
     cm["license"] += "; motion clips: " + LICENSE_NAMES["CMU-MOCAP"]
     cm["license_file"] = BOTH
     out.append(cm)
-    out.append(entry("assets/cesium_base.ltexture", "CesiumMan's base colour texture, mipmapped. The glTF sample's README "
-                     "puts the Cesium logo on it under LicenseRef-LegalMark-Cesium, not CC BY 4.0 (this repo's #144)",
-                     [cesium]))
     out.append(entry("assets/Fox.lcharacter", "Fox: mesh, skin and clips from the glTF sample", [fox]))
     out.append(entry("assets/fox_base.ltexture", "Fox's base colour texture, mipmapped", [fox]))
     for t in POLY_HAVEN:
