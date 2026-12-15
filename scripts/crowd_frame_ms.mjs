@@ -52,7 +52,7 @@ const stat = (v) => {
 const rows = [];
 for (const n of counts) {
   for (const mode of modes) {
-    const q = mode === 'off' ? '' : `&crowd=${n}${mode === 'worker' ? '&crowdworker' : ''}`;
+    const q = mode === 'off' ? '' : `&crowd=${n}${mode === 'worker' ? '&crowdworker' : '&crowdmain'}`; // W11: thread fixed, not by count
     console.error(`case: ${n} members, ${mode}`);
     await send('Page.navigate', { url: `${base}?offscreen&bench${q}` });
     let ok = false;

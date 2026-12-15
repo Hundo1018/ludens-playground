@@ -68,7 +68,7 @@ async function run(c, interp) {
   const crowd = c.n + (c.worker ? ' (worker)' : '');
   let q = `?offscreen&bench&fixeddt=${HZ}&drawnlog`;
   if (c.n > 0) q += `&crowd=${c.n}`;
-  if (c.worker) q += '&crowdworker';
+  q += c.worker ? '&crowdworker' : '&crowdmain'; // W11: the thread is fixed; the page would pick it by count
   if (!interp) q += '&nointerp';
   current = `crowd ${crowd}, interpolation ${interp ? 'on' : 'off'}`;
   await openBrowser();

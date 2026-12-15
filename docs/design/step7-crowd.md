@@ -62,3 +62,15 @@ non-drawing mode, so they do lift the cap. In the drawing mode the base scene is
 
 - Whether the crowd should use a GPU-side flow field or stay on the CPU: the CPU part is ECS plus the palette builds, and
   its cost is not separated from the scene in the measurement above.
+
+## Frames issued by the bench (2026-12-15, #142)
+
+Chrome schedules frames on its own 60 Hz clock whatever `--disable-gpu-vsync --disable-frame-rate-limit` say. On
+2026-12-15 every configuration tried gave about 17 ms per frame at every count: headless and headed Chrome 158, SwiftShader,
+and an RTX 3060 laptop (on the 60 Hz display and on the 144 Hz panel). So the rule above could not pass on any device.
+`BEGIN_FRAME=1` in `scripts/crowd_bench.mjs` runs chrome-headless-shell with `--enable-begin-frame-control
+--run-all-compositor-stages-before-draw`. It creates the page's target under begin-frame control and issues
+`HeadlessExperimental.beginFrame` back to back. The `GPU_SYNC` and `SYNC` timing stay as they are; only the frame clock
+changes. In this container (SwiftShader, `NO_BENCH=1`, count 0, 30 samples) the median gap between frames went from
+16.60 ms (Chrome's clock) to 6.10 ms (begin frames). `GPU_FLAGS` replaces the software adapter flags on a GPU device. The
+script prints an `ADAPTER` line, so a run on a software adapter is visible.
