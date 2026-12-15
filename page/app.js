@@ -94,10 +94,10 @@ function crowdWorkerFrame() {
   cw.busy = true;
   cw.w.postMessage({ op: "step", ticks });
 }
-// W11 (2026-12-15): which thread steps the crowd. Below CROWD_WORKER_AT members the hand-off to the worker costs the page
-// more than the steps it saves, from there up the worker is faster (docs/PLAN.md "W11", measured on an RTX 3060).
+// W11 (2026-12-15): which thread steps the crowd. On an RTX 3060 (docs/PLAN.md "W11") the worker and the main thread
+// are equal at 100 members and the worker is faster in every round from 200 up, so the worker takes 200 and more.
 // ?crowdworker always uses the worker, ?crowdmain never; otherwise the count decides, also when the HUD changes it.
-const CROWD_WORKER_AT = 300;
+const CROWD_WORKER_AT = 200;
 let crowdThread = "auto";
 async function setCrowd(rt, x, app, n) {
   stopCrowdWorker();
