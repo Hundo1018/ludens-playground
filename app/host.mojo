@@ -161,7 +161,6 @@ struct Host(Movable):
     var skin_fox: Int
     var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
-    var ext_rows: List[CrowdRow]  # W11: the worker's latest rows
     var ext_hist: List[List[CrowdRow]]  # #146: the worker's last four replies, oldest first, each the crowd at a tick
     var ext_ticks: List[Int]  # the world tick (FrameLoop.total_ticks) of each reply in ext_hist
     var ext_req_tick: Int  # the world tick the request in flight brings the worker's crowd to
@@ -281,7 +280,6 @@ struct Host(Movable):
         self.wall_layers = 0
         self.ik_yaws = List[Real]()
         self.crowd_ext = False
-        self.ext_rows = List[CrowdRow]()
         self.ext_hist = List[List[CrowdRow]]()
         self.ext_ticks = List[Int]()
         self.ext_req_tick = 0
@@ -373,7 +371,6 @@ struct Host(Movable):
         self.skin_fox = move.skin_fox
         self.crowd = move.crowd^
         self.crowd_ext = move.crowd_ext
-        self.ext_rows = move.ext_rows.copy()
         self.ext_hist = move.ext_hist.copy()
         self.ext_ticks = move.ext_ticks.copy()
         self.ext_req_tick = move.ext_req_tick
@@ -712,8 +709,12 @@ struct Host(Movable):
                 # the world tick (time total_ticks - 3 + alpha), blended between the two replies around that time; past
                 # the latest reply it carries on at the last velocity for at most one tick, then holds
                 var ti = perf_counter_ns()
-                crowd_rows = self.ext_rows.copy()
+                # W11: one pass writes the drawn rows: the reply a (and b, u: a + (b - a) * u) is chosen first, then the
+                # rows are filled once (it copied the latest reply, then the chosen one, then blended in place)
                 var nh = len(self.ext_hist)
+                var a_i = nh - 1
+                var b_i = nh - 1
+                var u = Real(0.0)
                 if lerp_on and nh >= 2:
                     var t = Float64(self.loop.total_ticks) - 3.0 + Float64(self.loop.alpha)
                     self.drawn[DRAWN_CROWD_T] = t
@@ -723,24 +724,34 @@ struct Host(Movable):
                         var a_t = Float64(self.ext_ticks[j])
                         var b_t = Float64(self.ext_ticks[j + 1])
                         if t >= a_t and t <= b_t and b_t > a_t and len(self.ext_hist[j]) == len(self.ext_hist[j + 1]):
-                            var u = Real((t - a_t) / (b_t - a_t))
-                            crowd_rows = self.ext_hist[j + 1].copy()
-                            for k in range(len(crowd_rows)):
-                                crowd_rows[k].x = self.ext_hist[j][k].x + (crowd_rows[k].x - self.ext_hist[j][k].x) * u
-                                crowd_rows[k].z = self.ext_hist[j][k].z + (crowd_rows[k].z - self.ext_hist[j][k].z) * u
+                            a_i = j
+                            b_i = j + 1
+                            u = Real((t - a_t) / (b_t - a_t))
                             break
                     if t < Float64(self.ext_ticks[0]):
-                        crowd_rows = self.ext_hist[0].copy()
+                        a_i = 0
+                        b_i = 0
+                        u = Real(0.0)
                     var l_t = Float64(self.ext_ticks[nh - 1])
                     var p_t = Float64(self.ext_ticks[nh - 2])
                     if t > l_t and l_t > p_t and len(self.ext_hist[nh - 1]) == len(self.ext_hist[nh - 2]):
                         # a reply late by more than the delay (2000 members: 2 of 300 frames 3 ticks late): carry the
                         # members on at their last velocity for at most one tick past the latest reply
-                        var e = Real((min(t, l_t + 1.0) - p_t) / (l_t - p_t))
-                        crowd_rows = self.ext_hist[nh - 1].copy()
-                        for k in range(len(crowd_rows)):
-                            crowd_rows[k].x = self.ext_hist[nh - 2][k].x + (crowd_rows[k].x - self.ext_hist[nh - 2][k].x) * e
-                            crowd_rows[k].z = self.ext_hist[nh - 2][k].z + (crowd_rows[k].z - self.ext_hist[nh - 2][k].z) * e
+                        a_i = nh - 2
+                        b_i = nh - 1
+                        u = Real((min(t, l_t + 1.0) - p_t) / (l_t - p_t))
+                if nh > 0:
+                    ref ra = self.ext_hist[a_i]
+                    ref rb = self.ext_hist[b_i]
+                    if a_i == b_i:
+                        crowd_rows = rb.copy()
+                    else:
+                        crowd_rows = List[CrowdRow](capacity=len(rb))
+                        for k in range(len(rb)):
+                            var row = rb[k]
+                            row.x = ra[k].x + (rb[k].x - ra[k].x) * u
+                            row.z = ra[k].z + (rb[k].z - ra[k].z) * u
+                            crowd_rows.append(row)
                 interp_ns += perf_counter_ns() - ti
             else:
                 var cs = self.crowd.take()
@@ -2175,24 +2186,31 @@ def playground_host_crowd_ext(app: UInt64, on: Int32) abi("C") -> Int32:
     if not h[].crowd:
         return -1
     h[].crowd_ext = on != 0
+    h[].ext_hist.clear()  # replies of an earlier crowd or worker are not blended with the next one's
+    h[].ext_ticks.clear()
     return 0
 
 
 @export
 def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> Int32:
-    """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1."""
+    """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1.
+    The host keeps the last four replies; the oldest one's list is refilled for the new reply (no allocation once four
+    are kept)."""
     var h = _host(app)
+    if n < 0:
+        return -1
     var src = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
     var rows = List[CrowdRow]()
+    if len(h[].ext_hist) >= 4:
+        rows = h[].ext_hist.pop(0)
+        _ = h[].ext_ticks.pop(0)
+        rows.clear()
+    rows.reserve(Int(n))
     for i in range(Int(n)):
         rows.append(CrowdRow(Real(Float64(src.unsafe_offset(4 * i)[])), Real(Float64(src.unsafe_offset(4 * i + 1)[])),
                              Int(src.unsafe_offset(4 * i + 2)[]), Int(src.unsafe_offset(4 * i + 3)[])))
-    h[].ext_hist.append(rows.copy())
+    h[].ext_hist.append(rows^)
     h[].ext_ticks.append(h[].ext_req_tick)
-    if len(h[].ext_hist) > 4:
-        _ = h[].ext_hist.pop(0)
-        _ = h[].ext_ticks.pop(0)
-    h[].ext_rows = rows^
     return 0
 
 

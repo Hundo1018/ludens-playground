@@ -124,6 +124,11 @@ for (const n of counts) {
   }
   if (process.env.SYNC) {
     const sync = [];
+    // W11: per page frame over the samples: the page's own time (playground_host_frame and the worker request,
+    // window.host.cpuMs), the request alone (window.host.reqMs) and the reply's copy and feed (window.host.feedMs); and
+    // the thread the crowd ran on
+    const pageMs = '({ frames: window.host.frames, cpu: window.host.cpuMs || 0, calls: window.host.calls, feed: window.host.feedMs || 0, req: window.host.reqMs || 0, thread: window.host.crowdThread || "none" })';
+    const p0 = await js(pageMs);
     for (let i = 0; i < samples; i++) {
       const t0 = await js('performance.now()');
       const ok = await js(`(async () => {
@@ -142,6 +147,12 @@ for (const n of counts) {
       sync.push(t1 - t0);
     }
     if (sync.length === samples) {
+      const p1 = await js(pageMs);
+      // per drawn frame: a call that only ticks (the GPU still busy with the last picture) costs the page little, so a
+      // per-call mean depends on how many calls draw
+      const drawn = Math.max(1, p1.frames - p0.frames);
+      const per = (k) => ((p1[k] - p0[k]) / drawn).toFixed(3);
+      console.log(`PAGE count ${n}: thread ${p1.thread}, per drawn frame: page ${per('cpu')} ms, request ${per('req')} ms, reply ${per('feed')} ms; ${drawn} drawn of ${p1.calls - p0.calls} calls`);
       console.log(`SYNC count ${n}: median ${median(sync).toFixed(2)} ms, p90 ${[...sync].sort((a, b) => a - b)[Math.floor(samples * 0.9)].toFixed(2)} ms`);
       rows.push({ n, status: 'sync', median: median(sync), p90: [...sync].sort((a, b) => a - b)[Math.floor(samples * 0.9)] });
       if (median(sync) < 16.7) budget = Math.max(budget, n);
