@@ -179,6 +179,7 @@ Visual checks: W1 `look_check`; W3 protagonist frame in `zone_quarry.png`; W4a `
     | 2000 | 7.0 / 6.1 / 5.7 (worker) | 6.9 / 5.8 / 5.2 (worker) | 6.9 / 5.9 / 5.3 (worker) |
 
     At 100 the worker no longer loses (it lost by 0.7 ms on average before): 2 of 3 rounds lower, one 0.1 ms higher. At 200 the worker is 1.3 ms lower in 3 of 3, so `CROWD_WORKER_AT` is 200, not the 300 of that build. GPU use before each run (nvidia-smi, no compute apps) was 2–37 %. Open: the page's own time per drawn frame (`PAGE` page: `playground_host_frame` and the request) is 0.09–0.15 ms on both threads at every count, so the main thread's extra 1 ms in SYNC is not in the crowd step on the page's timer; where it goes is not found yet.
+  - W11 acceptance check with `CROWD_WORKER_AT` 200 (04551aa's `page/app.js` on the 4a22ca7 page), each round the main thread then the page's pick, SYNC medians main / pick: 100 extra 6.4 / 6.3, 5.8 / 5.8, 5.9 / 5.8 ms (pick: main); 150 extra 5.0 / 5.0, 5.1 / 5.1, 5.2 / 4.9 ms (main); 200 extra 6.2 / 5.2, 5.4 / 5.1, 5.1 / 5.0 ms (worker); 300 extra 6.5 / 5.1, 6.4 / 4.8, 6.3 / 5.2 ms (worker). The pick is never above the main thread (the largest gap is 0.0 ms) and is below it in 3 of 3 rounds at 200 and 300; the margin at 200 is 1.0, 0.3 and 0.1 ms, at 300 1.4, 1.6 and 1.1 ms. **W11's acceptance is met on this device**, with 200 as the narrowest margin; 2000 and 500 are from the run above (threshold 300 then, the pick was the worker there as it is now).
 - **W8 sound: counter-verified only.** The zone goal starts a CC0 sound and the worklet is fed; there is no visual check for sound.
 - **Deviations from the work order:** the falling wall replaces the pendulum (W7); the palette-drop path of the crowd guard is no longer reached from the hub camera after the LOD, so `host_check` asserts the palette bound and the LOD count instead (the drop path has no live test from this view); the guard speed is 7 m/s (W6); TOWN visibility wording as amended above.
 - **Process note:** #68 merged on a head without its own green CI run. The content matched a green head, and its native test passes locally; disclosed here.
@@ -193,7 +194,7 @@ Acceptance amended (W4): "0 residents on screen at the hub" measures visibility,
 
 ### Status note
 
-The status table's "done" means the narrowed eight steps; this section is the work order for the original categories. Physics (W7): the pendulum breaks the wall (#83). Ray tracing (W10): the AO grid is traced on the GPU on the page (#119). The 3b Worker (W11): open, the page frame time with 100 members is not lower on the step-7 method (#142).
+The status table's "done" means the narrowed eight steps; this section is the work order for the original categories. Physics (W7): the pendulum breaks the wall (#83). Ray tracing (W10): the AO grid is traced on the GPU on the page (#119). The 3b Worker (W11): met on the RTX 3060 under the acceptance changed on 2026-12-15 (the page picks the crowd's thread by count, 200 and up in the worker; #142, #165).
 
 ## Texture measurement (step 5, hub frame, `?offscreen` on and `?offscreen&notex` off)
 
