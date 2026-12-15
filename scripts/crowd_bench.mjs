@@ -14,12 +14,34 @@ const [chrome, base, countsArg, samplesArg = '60'] = process.argv.slice(2);
 const counts = countsArg.split(',').map(Number);
 const samples = Number(samplesArg);
 const profile = mkdtempSync(join(tmpdir(), 'crowd-bench-'));
-const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
-  '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
-  '--window-size=1280,760', '--disable-gpu-vsync', '--disable-frame-rate-limit', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-const finish = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
+// GPU_FLAGS replaces the software adapter flags (a real GPU: e.g. "--use-gl=angle --use-angle=vulkan
+// --enable-features=Vulkan --ignore-gpu-blocklist"). BEGIN_FRAME=1 (#142): Chrome schedules frames on its own 60 Hz clock
+// whatever --disable-gpu-vsync says (measured 2026-12-15: 17 ms per frame headless and headed, on SwiftShader and on an RTX
+// 3060), so every count reads about 16.7 ms. With BEGIN_FRAME the browser must be chrome-headless-shell: the page's target
+// is created under begin-frame control and this script issues HeadlessExperimental.beginFrame back to back, so the next
+// frame starts as soon as the last one is produced. The timing of each method below is unchanged.
+const BEGIN_FRAME = !!process.env.BEGIN_FRAME;
+const gpuFlags = process.env.GPU_FLAGS ? process.env.GPU_FLAGS.split(/\s+/).filter(Boolean)
+  : ['--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader'];
+const flags = [...(BEGIN_FRAME ? [] : ['--headless=new']), '--no-sandbox', '--disable-gpu-sandbox', `--user-data-dir=${profile}`,
+  '--enable-unsafe-webgpu', ...gpuFlags, '--window-size=1280,760', '--disable-gpu-vsync', '--disable-frame-rate-limit',
+  ...(BEGIN_FRAME ? ['--enable-begin-frame-control', '--run-all-compositor-stages-before-draw'] : []),
+  '--remote-debugging-port=0', 'about:blank'];
+const proc = spawn(chrome, flags, { stdio: ['ignore', 'ignore', 'pipe'] });
+let pumping = false;
+const finish = (c) => { pumping = false; proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
-const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+let target;
+if (BEGIN_FRAME) {
+  const ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const bws = new WebSocket(ver.webSocketDebuggerUrl);
+  await new Promise((r) => bws.addEventListener('open', r));
+  const made = await new Promise((res) => { bws.addEventListener('message', (e) => res(JSON.parse(e.data))); bws.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: 'about:blank', width: 1280, height: 760, enableBeginFrameControl: true } })); });
+  if (!made.result) { console.log(`BEGIN_FRAME: Target.createTarget failed (${JSON.stringify(made.error)}); the browser must be chrome-headless-shell`); finish(1); }
+  target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.id === made.result.targetId);
+} else {
+  target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+}
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r));
 let id = 0; const pending = new Map();
@@ -29,6 +51,13 @@ const js = async (expression) => (await send('Runtime.evaluate', { expression, a
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await send('Runtime.enable');
 await send('Page.enable');
+let beginFrames = 0;
+if (BEGIN_FRAME) {
+  const first = await send('HeadlessExperimental.beginFrame', {});
+  if (!first || first.code) { console.log(`BEGIN_FRAME: beginFrame failed (${JSON.stringify(first)})`); finish(1); }
+  pumping = true;
+  (async () => { while (pumping) { const r = await send('HeadlessExperimental.beginFrame', {}); if (r && r.code) await sleep(5); else beginFrames++; } })();
+}
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 const rows = [];
 let budget = 0;
@@ -45,6 +74,11 @@ for (const n of counts) {
     await sleep(100);
   }
   if (ready === null) continue;
+  if (n === counts[0]) {
+    // which adapter the page gets (a software adapter would make the numbers meaningless on a GPU device)
+    const adapter = await js('(async () => { const a = navigator.gpu && await navigator.gpu.requestAdapter(); return a ? { vendor: a.info && a.info.vendor, architecture: a.info && a.info.architecture, description: a.info && a.info.description, fallback: a.isFallbackAdapter } : null; })()');
+    console.log(`ADAPTER ${JSON.stringify(adapter)}${BEGIN_FRAME ? ' (frames issued by HeadlessExperimental.beginFrame)' : ''}`);
+  }
   if (!ready) { rows.push({ n, status: 'page not ready' }); continue; }
   // SYNC=1: each sample is a frame that must finish on the GPU. A capture requested for the frame is read back, and
   // the readback completes only when the GPU has finished the frame (the map waits for it). The sample is the time
@@ -84,11 +118,17 @@ for (const n of counts) {
       const sorted = [...gs].sort((a, b) => a - b);
       console.log(`GPU_SYNC count ${n}: median ${median(gs).toFixed(2)} ms, p90 ${sorted[Math.floor(samples * 0.9)].toFixed(2)} ms`);
       rows.push({ n, status: 'gpu-sync', median: median(gs), p90: sorted[Math.floor(samples * 0.9)] });
+      if (median(gs) < 16.7) budget = Math.max(budget, n);  // the step-7 rule is on this GPU-inclusive median
     }
     continue;
   }
   if (process.env.SYNC) {
     const sync = [];
+    // W11: per page frame over the samples: the page's own time (playground_host_frame and the worker request,
+    // window.host.cpuMs), the request alone (window.host.reqMs) and the reply's copy and feed (window.host.feedMs); and
+    // the thread the crowd ran on
+    const pageMs = '({ frames: window.host.frames, cpu: window.host.cpuMs || 0, calls: window.host.calls, feed: window.host.feedMs || 0, req: window.host.reqMs || 0, thread: window.host.crowdThread || "none" })';
+    const p0 = await js(pageMs);
     for (let i = 0; i < samples; i++) {
       const t0 = await js('performance.now()');
       const ok = await js(`(async () => {
@@ -107,8 +147,15 @@ for (const n of counts) {
       sync.push(t1 - t0);
     }
     if (sync.length === samples) {
+      const p1 = await js(pageMs);
+      // per drawn frame: a call that only ticks (the GPU still busy with the last picture) costs the page little, so a
+      // per-call mean depends on how many calls draw
+      const drawn = Math.max(1, p1.frames - p0.frames);
+      const per = (k) => ((p1[k] - p0[k]) / drawn).toFixed(3);
+      console.log(`PAGE count ${n}: thread ${p1.thread}, per drawn frame: page ${per('cpu')} ms, request ${per('req')} ms, reply ${per('feed')} ms; ${drawn} drawn of ${p1.calls - p0.calls} calls`);
       console.log(`SYNC count ${n}: median ${median(sync).toFixed(2)} ms, p90 ${[...sync].sort((a, b) => a - b)[Math.floor(samples * 0.9)].toFixed(2)} ms`);
       rows.push({ n, status: 'sync', median: median(sync), p90: [...sync].sort((a, b) => a - b)[Math.floor(samples * 0.9)] });
+      if (median(sync) < 16.7) budget = Math.max(budget, n);
     }
     continue;
   }
@@ -157,5 +204,5 @@ for (const n of counts) {
 console.log('| instances (extra) | median frame ms | p90 ms | status |');
 console.log('|---:|---:|---:|---|');
 for (const r of rows) console.log(`| ${r.n} | ${(r.status === 'ok' || r.status === 'sync' || r.status === 'gpu-sync') ? r.median.toFixed(2) : '-'} | ${(r.status === 'ok' || r.status === 'sync' || r.status === 'gpu-sync') ? r.p90.toFixed(2) : '-'} | ${r.status} |`);
-console.log(`largest count with median under 16.7 ms: ${budget}`);
+console.log(`largest count with median under 16.7 ms: ${budget}${BEGIN_FRAME ? ` (${beginFrames} begin frames issued)` : ''}`);
 finish(0);
