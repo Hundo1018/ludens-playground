@@ -50,7 +50,7 @@ Run from the engine's wasm environment: `pixi run --manifest-path build/deps/lud
 | Ember page | `bash scripts/build_ember.sh`, serve `build/ember/site/`, then `node scripts/ember_check.mjs <chrome> <url>?offscreen <prefix> 1500 <native hash>` |
 | games page | `bash scripts/build_games.sh`, serve `build/games/site/`, then `node scripts/games_check.mjs <chrome> <url> <prefix>` |
 | the site | `bash scripts/build_page.sh` (what `.github/workflows/pages.yml` builds and plays) |
-| every game through the engine's `window.game` hook | `python3 scripts/hook_check.py [game ...]`: each `GameMode` in the engine's shell, `state()` JSON, `reset()` seeds and scenes, 600 ticks twice, a reset mid-play against a fresh start (Ember stays on its own host) |
+| every game through the engine's `window.game` hook | `python3 scripts/hook_check.py [game ...]`: each `GameMode` in the engine's shell, `state()` JSON, `reset()` seeds and scenes, 600 ticks twice, a reset mid-play against a fresh start; all seven games, Ember included |
 | docs and hooks | `python3 scripts/check_docs.py`, `python3 scripts/hooks.py --selftest` |
 
 Builds and browser checks longer than 10 minutes go to CI: push the branch and read its checks.

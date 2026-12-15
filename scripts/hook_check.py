@@ -1,6 +1,6 @@
 """Check every playground game through the engine's `window.game` hook under node (ludens-engine #115).
 
-For each game this builds a wasm64 module that is the engine's shell (`build/deps/ludens-engine/app/main.mojo`, its
+For each game (the six small ones and Ember) this builds a wasm64 module that is the engine's shell (`build/deps/ludens-engine/app/main.mojo`, its
 `AppOf`) around the game's `GameMode` instead of the engine's demo, then checks:
 
 1. two runs of the engine's `scripts/game_run.mjs`, 600 ticks with the same seed and key script, print the same lines
@@ -45,13 +45,10 @@ GAMES: dict[str, tuple[str, str, bool]] = {
     "hop": ("hop.mode", "HopMode", False),
     "bastion": ("bastion.mode", "BastionMode", False),
     "lantern": ("lantern.mode", "LanternMode", False),
+    # Ember's `audio_events` name clips its own host loads from files (app/ember_host.mojo); since ludens-engine #390
+    # (PR #392) the shell lets those events wait for their clips, so Ember runs in the plain engine shell too.
+    "ember": ("ember.mode", "EmberMode", True),
 }
-# Ember is not in the default list yet: its `audio_events` name clips that only its own host loads from files
-# (app/ember_host.mojo), so the pinned engine's shell stops at app_set_mode ("event `jump`: unknown clip `jump`").
-# ludens-engine #390 lets those events wait for their clips; until deps.lock reaches it, HOOK_EMBER=1 with HOOK_ENGINE
-# pointing at an engine that has it adds Ember (11/11 checks against ludens-engine PR for #390).
-if os.environ.get("HOOK_EMBER"):
-    GAMES["ember"] = ("ember.mode", "EmberMode", True)
 
 SEED_A = 12345
 SEED_B = 987654321
