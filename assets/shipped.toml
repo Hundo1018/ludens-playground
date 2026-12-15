@@ -14,15 +14,6 @@ license_file = "assets/licenses/CC-BY-4.0-and-CMU-MOCAP.txt"
 generated = "none"
 
 [[asset]]
-built = "assets/cesium_base.ltexture"
-what = "CesiumMan's base colour texture, mipmapped. The glTF sample's README puts the Cesium logo on it under LicenseRef-LegalMark-Cesium, not CC BY 4.0 (this repo's #144)"
-source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan"
-license = "Creative Commons Attribution 4.0 International"
-copyright = "Cesium (model); Khronos glTF-Sample-Assets (distribution)"
-license_file = "assets/licenses/CC-BY-4.0.txt"
-generated = "none"
-
-[[asset]]
 built = "assets/Fox.lcharacter"
 what = "Fox: mesh, skin and clips from the glTF sample"
 source = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox"

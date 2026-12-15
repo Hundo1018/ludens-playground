@@ -16,7 +16,8 @@ const stats = (window.host = { frames: 0, error: "", frameMs: 0, app: 0n, rt: nu
 // The page's converted assets, by file name: the kind playground_host_asset expects (see app/host.mojo).
 const ASSET_KIND = { "CesiumMan.lcharacter": 1, "Fox.lcharacter": 2, "concrete_wall_003.ltexture": 3, "rocks_ground_01.ltexture": 4, "fox_base.ltexture": 5,
   // V1-V3: kind 10 + L is a texture for layer L (frontier/world.mojo LAYER_*)
-  "cesium_base.ltexture": 14, "medieval_blocks_02.ltexture": 15, "castle_brick_07.ltexture": 16, "plastered_wall_02.ltexture": 17,
+  // kind 14 (CesiumMan's own texture) is not shipped (#144)
+  "medieval_blocks_02.ltexture": 15, "castle_brick_07.ltexture": 16, "plastered_wall_02.ltexture": 17,
   "brown_planks_03.ltexture": 18, "bark_brown_02.ltexture": 19, "hessian_230.ltexture": 20, "rusty_metal_02.ltexture": 21 };
 
 // Each entry of index.json is fetched, checked against its sha256 by the engine's loader, copied into wasm memory,

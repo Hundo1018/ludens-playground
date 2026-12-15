@@ -143,7 +143,7 @@ def zone_name(zone: Int) -> String:
 comptime LAYER_CONCRETE = 1  # concrete_wall_003
 comptime LAYER_GROUND = 2  # rocks_ground_01
 comptime LAYER_FOX = 3
-comptime LAYER_CESIUM = 4  # CesiumMan's own texture
+comptime LAYER_CESIUM = 4  # CesiumMan's layer; its texture is not shipped (#144), so it draws white
 comptime LAYER_BLOCKS = 5  # medieval_blocks_02
 comptime LAYER_BRICK = 6  # castle_brick_07
 comptime LAYER_PLASTER = 7  # plastered_wall_02

@@ -111,7 +111,8 @@ license = "CC-BY-4.0"
 author = "Cesium (model); Khronos glTF-Sample-Assets (distribution)"
 source_page = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan"
 # The model's README lists the Cesium logo under a separate LicenseRef-LegalMark-Cesium. The converter does not carry
-# textures, so the logo is not shipped. Read those terms before any texture from this file is used.
+# textures, so the logo is not shipped. PR #93 (V1) once extracted it into cesium_base.ltexture and the page shipped it;
+# #144 (2026-12-15, user's choice) removed it again. Read those terms before any texture from this file is used.
 changes = "converted by ludens-engine's scripts/assets/convert_glb.py to the playground's v2 format: geometry, skin, animation samples, root transform and rest-pose data; textures and materials not carried over"
 
 [[asset]]
