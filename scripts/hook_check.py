@@ -10,7 +10,10 @@ For each game (the six small ones and Ember) this builds a wasm64 module that is
 4. an unknown scene name is refused;
 5. `reset()` in the middle of play (`scripts/hook_run.mjs`, a configure at tick 300) gives the same lines afterwards as
    a fresh run from tick 0, so no state survives a reset;
-6. two seeds at the extremes (1 and 2^64 - 1) run 600 ticks without a trap.
+6. two seeds at the extremes (1 and 2^64 - 1) run 600 ticks without a trap;
+7. a game whose sound events name clips from files (Ember, `AUDIO_DIRS`): without the files the events wait and are
+   named by app_audio_waiting; with them, handed over before the start or in the middle of play, nothing waits, sound is
+   rendered, and the simulation is the same as without sound (engine #390).
 
 Run in the engine's wasm environment (ludens_wasm_rt and node 24 on PATH):
     pixi run --manifest-path build/deps/ludens-engine/pixi.toml -e wasm python3 scripts/hook_check.py [game ...]
@@ -49,6 +52,10 @@ GAMES: dict[str, tuple[str, str, bool]] = {
     # (PR #392) the shell lets those events wait for their clips, so Ember runs in the plain engine shell too.
     "ember": ("ember.mode", "EmberMode", True),
 }
+
+# Games whose sound events name clips their own host loads from files: the check hands those files over the way a host does
+# (app_load_audio) and expects every event to stop waiting (engine #390). Ember's are written by scripts/ember_audio.py.
+AUDIO_DIRS: dict[str, Path] = {"ember": ROOT / "build" / "ember" / "assets"}
 
 SEED_A = 12345
 SEED_B = 987654321
@@ -204,7 +211,41 @@ def check(game: str, wasm: Path, out: Path, ticks: int) -> dict:
     rc, bad, err = node(hook_run, hook_args, bad_job, d / "job_bad_reset.json")
     errs = [ln for ln in bad if "error" in ln]
     need("bad_reset_reported", rc == 0 and len(errs) == 1 and len(bad) == ticks + 2, {"rc": rc, "err": err})
+    if game in AUDIO_DIRS:
+        audio_checks(AUDIO_DIRS[game], job, a, half, hook_run, hook_args, d, need)
     return res
+
+
+def audio_checks(adir: Path, job: dict, a: list[dict], late: int, hook_run: Path, hook_args: list[str], d: Path, need) -> None:
+    """engine #390: the game's events wait for clips that come as files, and the files make them play.
+
+    - no files: app_audio_waiting names the waiting events and the game is silent;
+    - every `.lsound` before configure: none fails, nothing waits, the sound is not silent, and the simulation (hash and
+      state every tick) is the run without sound;
+    - the files only at tick `late` (in the middle of play): nothing waits afterwards, the simulation is the same."""
+    if not any(adir.glob("*.lsound")):
+        need("clips_from_files", False, {"err": f"no .lsound files in {adir}; run scripts/ember_audio.py (after fetch_assets.py)"})
+        return
+
+    def run(tag: str, tick: int) -> tuple[int, list[dict], dict, str]:
+        rc, lines, err = node(hook_run, hook_args, {**job, "audio": {"dir": str(adir), "tick": tick}, "render": True}, d / f"job_audio_{tag}.json")
+        info = next((ln["audio"] for ln in lines if "audio" in ln), {})
+        return rc, [ln for ln in lines if "tick" in ln], info, err
+
+    def same_sim(lines: list[dict]) -> bool:
+        return len(lines) == len(a) and all(x["hash"] == y["hash"] and x["state"] == y["state"] for x, y in zip(lines, a, strict=False))
+
+    rc, lines, info, err = run("none", 10**9)
+    need("events_wait_without_files", rc == 0 and info.get("waiting_before", "") != "" and info.get("rms") == 0 and same_sim(lines),
+         {"rc": rc, "err": err, "waiting": info.get("waiting_before", "")[:400], "rms": info.get("rms")})
+    rc, lines, info, err = run("first", -1)
+    need("clips_from_files", rc == 0 and info.get("files", 0) > 0 and not info.get("failed") and info.get("waiting_after") == ""
+         and info.get("rms", 0) > 0 and same_sim(lines),
+         {"rc": rc, "err": err, "files": info.get("files"), "failed": info.get("failed"), "waiting_after": info.get("waiting_after"),
+          "rms": info.get("rms"), "peak": info.get("peak"), "same_simulation": same_sim(lines)})
+    rc, lines, info, err = run("late", late)
+    need("clips_arrive_late", rc == 0 and not info.get("failed") and info.get("waiting_after") == "" and same_sim(lines),
+         {"rc": rc, "err": err, "at": late, "rms": info.get("rms"), "same_simulation": same_sim(lines)})
 
 
 def main() -> int:

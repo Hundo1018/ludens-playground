@@ -32,7 +32,7 @@ from ember.ember import (
 from ember.stage import Stage, Art, StageLight, Snd, PPU, SND_UI_MOVE, SND_UI_PICK, SND_TALK, SND_COUNT
 from ember.keeper import Keeper
 from ember.bot import Bot
-from ember.sound import audio_events
+from ember.sound import audio_events, cue_names as ember_cue_names
 
 comptime TICK_S: Float64 = 1.0 / 60.0
 comptime EMBER_ACTIONS = """ludens-actions 1
@@ -346,6 +346,11 @@ struct EmberMode(GameMode):
 
     def audio_events(self) -> String:
         return audio_events()
+
+    def cue_names(self) -> List[String]:
+        """Cue N plays the event `ember_cue_names()[N - 1]` (`positioned_cues` raises `Snd.cue + 1`), so the engine's shell
+        plays the same events as app/ember_host.mojo once the clips arrive (ludens-engine #390)."""
+        return ember_cue_names()
 
     def positioned_cues(mut self) -> List[SoundCue]:
         var out = List[SoundCue]()

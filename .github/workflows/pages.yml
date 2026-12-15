@@ -264,10 +264,17 @@ jobs:
           manifest-path: engine/pixi.toml
           cache: true
           environments: wasm
-      - name: "arena, Frontier, delve, hop, bastion, lantern in the engine's shell under node (scripts/hook_check.py)"
+      # Ember's sound files (scripts/ember_audio.py) for the check that its events play once the files arrive (engine #390)
+      - uses: actions/cache@v4
+        with:
+          path: build/assets/src
+          key: assets-src-${{ hashFiles('assets/manifest.toml') }}
+          restore-keys: assets-src-
+      - name: "arena, Frontier, delve, hop, bastion, lantern, Ember in the engine's shell under node (scripts/hook_check.py)"
         run: |
           bash scripts/deps.sh
-          pixi run --manifest-path engine/pixi.toml -e wasm bash -c 'python3 scripts/native_libs.py && python3 scripts/hook_check.py'
+          python3 scripts/fetch_assets.py
+          pixi run --manifest-path engine/pixi.toml -e wasm bash -c 'python3 scripts/ember_audio.py && python3 scripts/native_libs.py && python3 scripts/hook_check.py'
       - if: always()
         uses: actions/upload-artifact@v4
         with:
