@@ -8,7 +8,7 @@ shooter saw it hits, and the same shot at the server's current tick misses (run_
 The measured numbers are printed, not tuned to the bound.
 """
 from harness.runner import Suite
-from app.net_predict import run_predict, run_predict_coupled, run_predict_coupled_dr, PREDICT_T, PREDICT_SEED, SEEN_DELAY
+from app.net_predict import run_predict, run_predict_coupled, run_predict_coupled_dr, PREDICT_T, PREDICT_SEED, SEEN_HISTORY
 from app.net_frontier import run_shot_session
 from geometry.vec import Real
 
@@ -27,6 +27,7 @@ def main() raises:
     s.check(r.worst_lag_mm > 500, "the shown client trails the predicted sim (lag over 500 mm)")
     # the hard case: player 0's moves are refused near the others, so its motion depends on them (the coupled sim)
     var c = run_predict_coupled(9, 2, Real(0.0), PREDICT_SEED, PREDICT_T)
+    print("coupled, positions now: closest approach (mm)", c.closest_mm)
     print("coupled: refused moves", c.blocks, " worst per-tick error (mm)", c.worst_predicted_mm, " after idle (mm)", c.worst_idle_mm)
     s.check(c.blocks > 0, "player 0's moves are refused near the others (" + String(c.blocks) + " refused)")
     s.check(c.worst_predicted_mm > 0, "the coupled predicted error is above zero: the bound now tests something")
@@ -44,22 +45,20 @@ def main() raises:
     print("coupled, dead reckoning: 750 mm bound", dverdict, "at", d.worst_predicted_mm, "mm")
     s.check(d.worst_idle_mm < 10, "dead reckoning: error under 10 mm after 60 idle ticks (got " + String(d.worst_idle_mm) + ")")
     s.check(d.world_equal_at_end, "dead reckoning: the world hash equals the server's at T")
-    # the server blocks player 0 by the others where they stood SEEN_DELAY ticks ago, which is what the predicted client
-    # holds from its snapshot while it replays; the bound is asserted for this rule
-    var k = run_predict_coupled(9, 2, Real(0.0), PREDICT_SEED, PREDICT_T, SEEN_DELAY)
-    print("coupled, seen delay", SEEN_DELAY, ": refused moves", k.blocks, " worst per-tick error (mm)", k.worst_predicted_mm, " after idle (mm)", k.worst_idle_mm, " longest replay (ticks)", k.worst_ahead)
-    s.check(k.blocks > 0, "seen delay: player 0's moves are still refused near the others (" + String(k.blocks) + " refused)")
-    s.check(k.worst_ahead <= SEEN_DELAY, "seen delay: the predicted client never replays past the delay (" + String(k.worst_ahead) + " ticks)")
-    s.check(k.worst_predicted_mm < 750, "seen delay: per-tick predicted error under 750 mm (got " + String(k.worst_predicted_mm) + ")")
-    s.check(k.worst_idle_mm < 10, "seen delay: error under 10 mm after 60 idle ticks (got " + String(k.worst_idle_mm) + ")")
-    s.check(k.world_equal_at_end and k.p0_equal_at_end, "seen delay: the world hash and player 0 equal the server's at T")
-    # harder links, reported and not asserted: loss and longer delay make the replay longer than SEEN_DELAY
-    var lat: List[Int] = [9, 9, 15, 20]
-    var jit: List[Int] = [2, 2, 4, 6]
-    var permille: List[Int] = [100, 300, 0, 50]
+    # #147: the server blocks player 0 by the others where its client saw them when it made the input (the age of its
+    # newest snapshot travels with the input), so the predicted client resolves each refused move as the server does;
+    # the bound is asserted for this rule on the plan's link and on harder ones, up to the page's slider limits
+    var lat: List[Int] = [9, 9, 9, 15, 20, 30]
+    var jit: List[Int] = [2, 2, 2, 4, 6, 10]
+    var permille: List[Int] = [0, 100, 300, 0, 50, 500]
     for c in range(len(lat)):
-        var e = run_predict_coupled(lat[c], jit[c], Real(Float64(permille[c]) / 1000.0), PREDICT_SEED, PREDICT_T, SEEN_DELAY)
-        print("coupled, seen delay", SEEN_DELAY, "on SimLink(", lat[c], ",", jit[c], ", loss", permille[c], "permille ): refused", e.blocks, " worst error (mm)", e.worst_predicted_mm, " longest replay (ticks)", e.worst_ahead, " equal at T", e.world_equal_at_end)
+        var k = run_predict_coupled(lat[c], jit[c], Real(Float64(permille[c]) / 1000.0), PREDICT_SEED, PREDICT_T, SEEN_HISTORY)
+        var link = "SimLink(" + String(lat[c]) + ", " + String(jit[c]) + ", loss " + String(permille[c]) + " permille)"
+        print("coupled, seen positions on", link, ": refused moves", k.blocks, " worst per-tick error (mm)", k.worst_predicted_mm, " after idle (mm)", k.worst_idle_mm, " longest replay (ticks)", k.worst_ahead, " closest approach (mm)", k.closest_mm)
+        s.check(k.blocks > 0, link + ": player 0's moves are still refused near the others (" + String(k.blocks) + " refused)")
+        s.check(k.worst_predicted_mm < 750, link + ": per-tick predicted error under 750 mm (got " + String(k.worst_predicted_mm) + ")")
+        s.check(k.worst_idle_mm < 10, link + ": error under 10 mm after 60 idle ticks (got " + String(k.worst_idle_mm) + ")")
+        s.check(k.world_equal_at_end and k.p0_equal_at_end, link + ": the world hash and player 0 equal the server's at T")
     var shot = run_shot_session(9, 2, Real(0.0), PREDICT_SEED, PREDICT_T)
     print("shot at 9 ticks: found", shot.found, "shooter sees tick", shot.seen, "server at", shot.now)
     s.check(shot.found, "a shot frame exists at 9 ticks: the shooter sees an older tick and the target has moved")

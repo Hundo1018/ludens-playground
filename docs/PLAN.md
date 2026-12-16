@@ -362,7 +362,13 @@ Each captured frame now draws every character's shadow, and the crowd receives s
 - Neutral remote players (`run_predict_coupled`): worst per-tick error 4200 mm.
 - Dead reckoning for remote players (`run_predict_coupled_dr`): each remote player's velocity taken from the last two snapshots and replayed. Worst per-tick error 3000 mm.
 - Why the error stays at this size: a change in a remote player's input reaches the predicted client only after the link's 9 ticks, and player 0's moves are refused by those players' positions. Dead reckoning predicts from the last received input, so each change is mispredicted for the link's latency. The 750 mm figure belongs to the independent scenario (line 430); the coupled case does not owe it.
-- The page's netview runs the neutral predictor, so its number (4200 mm) is the one the page shows.
+- The page's netview ran the neutral predictor with this rule (4200 mm) until #147.
+
+## Step 8 coupled sim: the server judges player 0's move where its client saw the others (#147, measured)
+
+- Owner's decision (2026-12-16, card on #147): the server refuses player 0's move by the other players' positions in the snapshot its client showed when it made the input, the same rule as the lag-compensated shot (`rewind_ray_cast`). The input carries the age of that snapshot (`seen_input`, the buttons byte of this sim's input); `CoupledSim(history=SEEN_HISTORY)` keeps every player's position for 256 ticks in its state, so the server and the client replaying its own inputs resolve each move alike. The page's netview runs this rule.
+- `tests/net_predict_native.mojo`, neutral remote players, worst per-tick predicted error / refused moves / longest replay / closest approach of player 0 to another player on the server: SimLink(9, 2) 0 mm / 20 / 22 ticks / 894 mm; with 10 % loss 0 / 24 / 26 / 801; 30 % loss 0 / 22 / 30 / 838; SimLink(15, 4) 0 / 32 / 38 / 824; SimLink(20, 6, 5 %) 0 / 42 / 52 / 707; the page's slider limits SimLink(30, 10, 50 %) 0 / 82 / 95 / 707. The 750 mm bound is asserted on all six links; idle error 0 mm and the world hash equal at T on all six. With the others taken where they stand now: 4200 mm, 2 refused, closest 894 mm.
+- The cost: player 0 is refused more often as the link gets slower (20 to 82 moves), and it can stand closer to another player than the 1 m radius (707 mm at the slower links), because the server checks against where the other player was, not where it is.
 
 ## Step 8 second module: authoritative server in a Worker (measured)
 
