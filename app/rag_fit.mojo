@@ -61,7 +61,7 @@ def joint_body(j: Int) -> Int:
 
 def standing_vertices(c: Character, clip: List[Float32], frame: Int) raises -> List[Vec3]:
     """The mesh skinned on the CPU to the clip frame, in the figure's frame (linear blend skinning, 4 weights)."""
-    var model = _model_mats(c, clip, frame)
+    var model = _model_mats(c, clip, Float64(frame))
     var ibm = palette_to_mats(c.ibm)
     var skin = List[Mat4]()
     for j in range(c.joint_count):
@@ -99,7 +99,7 @@ def fitted_ragdoll_spec(c: Character, clip: List[Float32], frame: Int) raises ->
         if not (halves[b][0] > 0 and halves[b][1] > 0 and halves[b][2] > 0):
             raise Error("fitted_ragdoll_spec: body " + String(b) + " owns no vertex")
         _ = s.box(centres[b], halves[b], Real(rag_mass(b)))
-    var model = _model_mats(c, clip, frame)
+    var model = _model_mats(c, clip, Float64(frame))
     # (parent body, child body, the skeleton joint between them)
     var links: List[Tuple[Int, Int, Int]] = [(0, 1, 1), (1, 2, 3), (0, 3, 11), (0, 4, 12), (1, 5, 5), (1, 6, 6), (3, 7, 13), (4, 8, 14)]
     for l in links:

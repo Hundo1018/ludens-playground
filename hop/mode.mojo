@@ -17,6 +17,15 @@ from procedural.camera_math import CameraPose
 from ui.draw import Color, DrawList
 from ui.geom import Rect
 
+
+def _num(v: Float64) -> String:
+    """A number for `state()`: `String(Float64)`, so equal states give equal text (ludens-engine docs/automation.md)."""
+    return String(v)
+
+
+def _vec(v: Vec3) -> String:
+    return "[" + _num(Float64(v[0])) + "," + _num(Float64(v[1])) + "," + _num(Float64(v[2])) + "]"
+
 comptime HOLD_TICKS = 12
 
 comptime TICK_S: Float64 = 1.0 / 60.0  # TICK in Float64: wall time is Float64, Real is Float32
@@ -125,3 +134,28 @@ struct HopMode(GameMode):
 
     def hash(self) -> UInt64:
         return self.game.hash()
+
+    def state(self) -> String:
+        """The run as JSON (ludens-engine #115): ticks, the player's position and velocity, grounded, landings (hard
+        ones too), falls, the tick the goal was reached (-1 before), the hash."""
+        ref cc = self.game.mover.cc
+        return (
+            '{"ticks":' + String(self.game.ticks) + ',"pos":' + _vec(cc.position) + ',"vel":' + _vec(cc.velocity)
+            + ',"grounded":' + ("true" if self.game.was_ground else "false") + ',"landings":' + String(self.game.landings)
+            + ',"hard_landings":' + String(self.game.hard_landings) + ',"falls":' + String(self.game.falls)
+            + ',"won_tick":' + String(self.game.won_tick) + ',"hash":"' + String(self.hash()) + '"}'
+        )
+
+    def reset(mut self, seed: UInt64, scene: String) raises -> Bool:
+        """Start over (ludens-engine #115). Hop has one level and no random draws, so only seed 0 and the default scene
+        exist; any other seed or scene is an error rather than a run that silently ignores it."""
+        if scene.byte_length() > 0:
+            raise Error("hop: no scene `" + scene + "` (the game has one level: use \"\")")
+        if seed != 0:
+            raise Error("hop: seed " + String(seed) + ": the game draws nothing at random, so only seed 0 exists")
+        self.game = Hop()
+        self.acc = 0
+        self.since_press = 1000
+        self.frames = 0
+        return True
+

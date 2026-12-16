@@ -23,7 +23,7 @@ from geometry.mat import Mat3
 from procedural.anim_graph import Pose
 from procedural.ik_pose import two_bone_pose, rotate_subtree
 from procedural.ik import foot_plant
-from app.assets import Character, locals_at, strip_root_xz
+from app.assets import Character, locals_at, strip_root_xz, blended_locals
 from app.skin_pass import palette_to_mats
 
 comptime HIP_L = 11
@@ -94,9 +94,10 @@ def _to_mats(pose: Pose) -> List[Mat4]:
     return out^
 
 
-def _model_mats(c: Character, clip: List[Float32], frame: Int) raises -> List[Mat4]:
+def _model_mats(c: Character, clip: List[Float32], frame: Float64) raises -> List[Mat4]:
     """Model-space joint matrices with the root transform and the clip played in place (as the palette does)."""
-    var locals = locals_at(clip, frame, c.joint_count)
+    # #146: between two clip frames the pose is blended (ludens-engine blended_locals); a whole frame reads it as it is
+    var locals = locals_at(clip, Int(frame), c.joint_count) if frame == Float64(Int(frame)) else blended_locals(clip, frame, c.joint_count)
     var root = palette_to_mats(c.root)[0].copy()
     strip_root_xz(locals, root)
     var world = List[Mat4]()
@@ -119,7 +120,7 @@ struct FootIK(Copyable, Movable):
     var drop: Real  # the pelvis's drop (metres, <= 0)
 
 
-def foot_ik(c: Character, clip: List[Float32], frame: Int, slope: Slope, on: Bool) raises -> FootIK:
+def foot_ik(c: Character, clip: List[Float32], frame: Float64, slope: Slope, on: Bool) raises -> FootIK:
     var world = _model_mats(c, clip, frame)
     var a_l = _pos(world[ANKLE_L])
     var a_r = _pos(world[ANKLE_R])

@@ -9,9 +9,12 @@ on:
 
 jobs:
   docs:
-    name: docs reachable, hooks selftest
+    name: docs reachable, hooks selftest, every test in CI
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: python3 scripts/check_docs.py --selftest && python3 scripts/check_docs.py
       - run: python3 scripts/hooks.py --selftest
+      - run: python3 scripts/shipped_assets.py --check  # assets/shipped.toml matches the manifest (#151)
+      - name: "Every tests/*.mojo is run by a workflow (#145)"
+        run: python3 scripts/tests_in_ci.py --selftest && python3 scripts/tests_in_ci.py

@@ -16,7 +16,8 @@ const stats = (window.host = { frames: 0, error: "", frameMs: 0, app: 0n, rt: nu
 // The page's converted assets, by file name: the kind playground_host_asset expects (see app/host.mojo).
 const ASSET_KIND = { "CesiumMan.lcharacter": 1, "Fox.lcharacter": 2, "concrete_wall_003.ltexture": 3, "rocks_ground_01.ltexture": 4, "fox_base.ltexture": 5,
   // V1-V3: kind 10 + L is a texture for layer L (frontier/world.mojo LAYER_*)
-  "cesium_base.ltexture": 14, "medieval_blocks_02.ltexture": 15, "castle_brick_07.ltexture": 16, "plastered_wall_02.ltexture": 17,
+  // kind 14 (CesiumMan's own texture) is not shipped (#144)
+  "medieval_blocks_02.ltexture": 15, "castle_brick_07.ltexture": 16, "plastered_wall_02.ltexture": 17,
   "brown_planks_03.ltexture": 18, "bark_brown_02.ltexture": 19, "hessian_230.ltexture": 20, "rusty_metal_02.ltexture": 21 };
 
 // Each entry of index.json is fetched, checked against its sha256 by the engine's loader, copied into wasm memory,
@@ -41,8 +42,10 @@ async function loadAssets(rt, x, app) {
   stats.assetsDone = true;
 }
 
-// W11: the crowd in a Worker. The page sends the pillar boxes once; each frame it asks the worker for one step and its rows,
-// and feeds the rows to the host (playground_host_crowd_feed). One request at a time: a frame with no reply reuses the last rows.
+// W11: the crowd in a Worker. The page sends the pillar boxes once; each frame it asks the worker for the steps the world's
+// ticks owe and gets the rows back in the same reply ("step": one round trip, it was "run" then "rows" before), and feeds
+// them to the host (playground_host_crowd_feed) from one staging block in the page's wasm memory, allocated once per crowd
+// (it was an alloc, a copy and a free per reply). One request at a time.
 let crowdWorker = null;
 async function startCrowdWorker(rt, x, app, n) {
   const cnt = x.playground_host_pillar_count(app);
@@ -54,22 +57,56 @@ async function startCrowdWorker(rt, x, app, n) {
   w.onmessage = (e) => { const r = pending.get(e.data.id); if (r) { pending.delete(e.data.id); r(e.data); } };
   const call = (msg, transfer) => new Promise((resolve) => { const id = nextId++; pending.set(id, resolve); w.postMessage({ ...msg, id }, transfer || []); });
   const init = await call({ op: "init", n, boxes });
-  if (!init.ok) throw new Error("crowd worker: " + init.error);
-  x.playground_host_crowd_ext(app, 1);
-  crowdWorker = { call, busy: false, n, rt, x, app };
+  if (!init.ok) { w.terminate(); throw new Error("crowd worker: " + init.error); }
+  if (x.playground_host_crowd_ext(app, 1) !== 0) { w.terminate(); throw new Error("crowd worker: no crowd on the host"); }
+  const cw = { w, busy: false, n, rt, x, app, stage: rt.alloc(Math.max(16, n * 16)) };
+  // after init the replies are only steps: handled here, without a promise or a lookup per frame
+  w.onmessage = (e) => {
+    cw.busy = false;
+    if (crowdWorker !== cw) return; // stopped or replaced while the request was out
+    const r = e.data;
+    if (!r.ok) { stats.error = "crowd worker: " + r.error; return; }
+    const t0 = performance.now();
+    rt.put(cw.stage, new Uint8Array(r.rows.buffer, r.rows.byteOffset, r.rows.byteLength));
+    x.playground_host_crowd_feed(app, BigInt(cw.stage), n);
+    stats.feedMs += performance.now() - t0;
+    stats.crowdRows = (stats.crowdRows || 0) + 1;
+  };
+  crowdWorker = cw;
   stats.crowdWorker = true;
 }
+function stopCrowdWorker() {
+  if (!crowdWorker) return;
+  const { w, rt, x, app, stage } = crowdWorker;
+  crowdWorker = null;
+  w.terminate();
+  rt.free(stage);
+  x.playground_host_crowd_ext(app, 0);
+  stats.crowdWorker = false;
+}
+// #146: the worker takes one step per world tick since the last request (playground_host_crowd_take_due), not one per
+// frame, and the host blends its replies by tick.
 function crowdWorkerFrame() {
-  if (!crowdWorker || crowdWorker.busy) return;
-  const { call, rt, x, app, n } = crowdWorker;
-  crowdWorker.busy = true;
-  call({ op: "run", ticks: 1 }).then(() => call({ op: "rows" })).then((r) => {
-    if (!r.ok) throw new Error("crowd worker rows: " + r.error);
-    const f = new Float32Array(r.rows);
-    const s = stageAsset(rt, new Uint8Array(f.buffer));
-    try { x.playground_host_crowd_feed(app, BigInt(s.ptr), n); } finally { s.free(); }
-    stats.crowdRows = (stats.crowdRows || 0) + 1;
-  }).catch((e) => { stats.error = "crowd worker: " + String(e); }).finally(() => { crowdWorker.busy = false; });
+  const cw = crowdWorker;
+  if (!cw || cw.busy) return;
+  const ticks = cw.x.playground_host_crowd_take_due(cw.app);
+  if (ticks <= 0) return;
+  cw.busy = true;
+  cw.w.postMessage({ op: "step", ticks });
+}
+// W11 (2026-12-15): which thread steps the crowd. On an RTX 3060 (docs/PLAN.md "W11") the worker and the main thread
+// are equal at 100 members and the worker is faster in every round from 200 up, so the worker takes 200 and more.
+// ?crowdworker always uses the worker, ?crowdmain never; otherwise the count decides, also when the HUD changes it.
+const CROWD_WORKER_AT = 200;
+let crowdThread = "auto";
+async function setCrowd(rt, x, app, n) {
+  stopCrowdWorker();
+  const rc = x.playground_host_crowd(app, n);
+  if (rc <= 0) return rc;
+  const useWorker = crowdThread === "worker" || (crowdThread === "auto" && n >= CROWD_WORKER_AT);
+  if (useWorker) await startCrowdWorker(rt, x, app, n);
+  stats.crowdThread = useWorker ? "worker" : "main";
+  return rc;
 }
 // W8: the four sounds. Each .lsound (ludens-engine scripts/assets/convert_wav.py: "LSND", version, header length, JSON header, int16 mono
 // frames) is decoded to stereo f32 and registered on the host's audio scene. The first is the menu select, the second the
@@ -158,6 +195,9 @@ async function boot() {
       { id: "jump", key: 32, label: "Jump", size: 76, at: { right: 24, bottom: 24 } },
       { id: "reset", key: 82, label: "R", size: 56, at: { right: 124, bottom: 24 } },
     ],
+    // a drag that starts on no control turns the camera (W1); without this entry the engine's pad ignores such a drag
+    // (ludens-playground#146: the look was wired to padLook but never enabled)
+    look: {},
   };
   const padKey = (code, down) => { (stats.padLog ||= []).push([code, down]); return x.playground_host_input(app, EV_KEY, code, down ? ACTION_PRESS : ACTION_RELEASE, 0, 0, 0); };
   // Camera look (W1): the engine's own forwarding (shell/web/app.ts). The pointer sends button and cursor events; a pad
@@ -167,7 +207,9 @@ async function boot() {
   const DOM_TO_GLFW = [BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT]; // DOM button 0/1/2 = left/middle/right
   let vx = 0, vy = 0, turning = false;
   const padLook = (dx, dy) => {
-    if (!turning) { turning = true; send(EV_MOUSE_BUTTON, BUTTON_LEFT, ACTION_PRESS, 0, vx, vy); }
+    // the cursor is placed before the press: the host's first cursor event carries no movement (it has no previous
+    // position), so without this a phone's first look drag lost its first move (#146: 540 of 900 mrad on a 150 px drag)
+    if (!turning) { turning = true; send(EV_CURSOR_POS, 0, 0, 0, vx, vy); send(EV_MOUSE_BUTTON, BUTTON_LEFT, ACTION_PRESS, 0, vx, vy); }
     vx += dx; vy += dy;
     send(EV_CURSOR_POS, 0, 0, 0, vx, vy);
   };
@@ -194,6 +236,12 @@ async function boot() {
   canvas.addEventListener("pointercancel", pointerUp);
   // The pad shows itself on a coarse pointer (a phone); ?pad forces it on, for the headless touch check.
   stats.pad = mountVirtualPad(canvas, PAD, { key: padKey, look: padLook, lookEnd: padLookEnd }, params.has("pad"));
+  // the engine's action map ignores the mouse until a frame with cursor movement has passed (game/action_map.mojo
+  // `primed`, so a first cursor event does not turn the camera); a phone has no cursor before its first look drag, and
+  // that drag's first frame was dropped (#146). One cursor move with no button held primes it now. ludens-engine #379
+  send(EV_CURSOR_POS, 0, 0, 0, 0, 0);
+  send(EV_CURSOR_POS, 0, 0, 0, 1, 0);
+  vx = 1; vy = 0;
   loadAssets(rt, x, app).then(async () => {
     const index = await fetch("./assets/index.json").then((r) => r.json());
     await loadSounds(rt, x, app, index);
@@ -216,12 +264,17 @@ async function boot() {
   if (params.has("debug")) x.playground_host_debug(app, 1);
   if (params.has("notex")) x.playground_host_notex(app, 1); // debug: an untextured comparison frame
   if (params.has("bench")) x.playground_host_bench_draw(app, 1); // step 7 timing: draw every frame into the target
-  if (params.has("crowd")) x.playground_host_crowd(app, Number(params.get("crowd"))); // step 7 measurement
+  // W11: ?crowdworker / ?crowdmain fix the crowd's thread for a measurement; without either the count picks it (setCrowd)
+  if (params.has("crowdworker")) crowdThread = "worker";
+  else if (params.has("crowdmain")) crowdThread = "main";
+  stats.feedMs = 0;
+  stats.reqMs = 0;
   // ludens-engine#126: the world's ticks are drawn interpolated; ?nointerp draws the latest tick as it is (comparison)
   if (params.has("nointerp")) x.playground_host_interpolate(app, 0);
-  // W11: ?crowdworker takes the crowd's stepping off the page: a Worker (crowd.worker.mjs, crowd/crowd.wasm) steps it and
-  // the page draws the rows it sends back. Without it the page steps the crowd itself.
-  if (params.has("crowd") && params.has("crowdworker")) await startCrowdWorker(rt, x, app, Number(params.get("crowd")));  // the HUD's netcode check (step 8): the lossy session (latency 4, jitter 3, 10 % loss) on the page's wasm, shown as
+  // step 7 measurement: ?crowd=<n> extra members. W11: a Worker (crowd.worker.mjs, crowd/crowd.wasm) steps them and the
+  // page draws the rows it sends back, or the page steps them itself (setCrowd).
+  if (params.has("crowd")) await setCrowd(rt, x, app, Number(params.get("crowd")));
+  // the HUD's netcode check (step 8): the lossy session (latency 4, jitter 3, 10 % loss) on the page's wasm, shown as
   // text. The value is the reference hash (mod 1000000007); native prints the same. -1 would mean a peer did not converge.
   const netBtn = document.getElementById("net");
   const sliders = [["lat", "latv", 1], ["jit", "jitv", 1], ["los", "losv", 1]];
@@ -241,9 +294,10 @@ async function boot() {
   let crowdOn = false;
   if (crowdBtn) crowdBtn.onclick = () => {
     crowdOn = !crowdOn;
-    const rc = x.playground_host_crowd(app, crowdOn ? 64 : 0);
-    if (rc < 0) crowdOn = false;
-    crowdBtn.textContent = "crowd: " + (crowdOn ? "64" : "off");
+    setCrowd(rt, x, app, crowdOn ? 64 : 0).then((rc) => {
+      if (rc < 0) crowdOn = false;
+      crowdBtn.textContent = "crowd: " + (crowdOn ? "64" : "off");
+    }).catch((e) => { crowdOn = false; stats.error = String(e); });
   };
   // the HUD's backend switch (step 7): flips the live ecs backend of the crowd and relabels the button
   const backendBtn = document.getElementById("backend");
@@ -266,25 +320,34 @@ async function boot() {
   // ?fixeddt=<hz>: every frame advances 1/hz s whatever the real frame time, so a check sees a 144 Hz display's ticks
   // and alphas on any machine (scripts/interp_check.mjs). ?drawnlog keeps each frame's drawn camera and player,
   // interpolation cost, alpha and ticks (playground_host_drawn) in window.host.drawn, up to 4000 frames.
-  const fixedDt = params.has("fixeddt") ? 1 / Number(params.get("fixeddt")) : 0;
+  // ?hold=<n> (#146): after n frames the game stops advancing (dt 0) while the page keeps drawing and capturing, so a
+  // visual check measures the same tick on every machine; it implies ?fixeddt=60 unless fixeddt is given.
+  const holdAt = params.has("hold") ? Number(params.get("hold")) : -1;
+  const fixedDt = params.has("fixeddt") ? 1 / Number(params.get("fixeddt")) : (holdAt >= 0 ? 1 / 60 : 0);
   if (params.has("drawnlog")) stats.drawn = [];
+  stats.calls = 0;
   const frame = (now) => {
     try {
-      const dt = fixedDt > 0 ? fixedDt : Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
+      stats.calls++;
+      let dt = fixedDt > 0 ? fixedDt : Math.min(Math.max((now - last) / 1000, 0), 0.1); last = now;
+      if (holdAt >= 0 && stats.calls > holdAt) dt = 0;
       const t0 = performance.now();
-      crowdWorkerFrame();
       const r = x.playground_host_frame(app, dt);
+      const tq = performance.now();
+      crowdWorkerFrame(); // after the frame: the request takes this frame's ticks, the reply is in by the next draw
+      stats.reqMs += performance.now() - tq;
       stats.frameMs = performance.now() - t0;
+      stats.cpuMs = (stats.cpuMs || 0) + stats.frameMs; // W11: the page's own time per frame, summed (crowd_bench.mjs)
       x.playground_host_set_frame_ms(app, stats.frameMs);
       if (r < 0) throw new Error("playground_host_frame returned " + r);
       if (r === 1) stats.frames++;
       if (stats.drawn && r === 1 && stats.drawn.length < 4000) {
         const row = [];
-        for (let i = 0; i < 10; i++) row.push(x.playground_host_drawn(app, i));
+        for (let i = 0; i < 19; i++) row.push(x.playground_host_drawn(app, i));
         stats.drawn.push(row);
       }
       // ?at=x,z: a visual check (plan stage checks) moves the player to a point once, after ten frames
-      if (atPoint && stats.frames === 10) x.playground_host_frontier_teleport(app, atPoint[0], atPoint[1]);
+      if (atPoint && (holdAt >= 0 ? stats.calls === 10 : stats.frames === 10)) x.playground_host_frontier_teleport(app, atPoint[0], atPoint[1]);
       requestAnimationFrame(frame);
     } catch (e) { stats.error = String(e); }
   };

@@ -68,17 +68,29 @@ mesh and size and moved less than 2 m, because the Frontier culls by the camera)
 `FrontierMode.pre_player`, kept before each tick), the knocked-down figure's bodies, the town and the step-7 crowd. The
 camera keeps its offset to the drawn player, so the two never part. The town steps once per world tick and the crowd
 one step per tick since its last draw (before, both stepped once a frame: 2.4 times too fast at 144 Hz). A teleport
-(fast travel, the guard's reset, R) is drawn where it lands. The worker's crowd (`?crowdworker`) and the skinned poses
-are not interpolated. `?nointerp` draws the latest tick as it is; `?fixeddt=<hz>` advances every frame by 1/hz s.
+(fast travel, the guard's reset, R) is drawn where it lands. The worker's crowd (`?crowdworker`, #146) steps once per
+world tick and is drawn three ticks behind, blended between the two replies around that time (a reply is up to two
+ticks old when a frame is drawn); a reply later than that is carried on at the last velocity for at most one tick. The
+skinned poses (#146) are sampled between the two 30 fps clip frames around the clock (ludens-engine `pose_palette_at`
+/ `pose_palette_blend`): the two Foxes, CesiumMan, the crowd (the palette table still keys on the whole frame; the
+fraction is the same for every member), the foot-IK pair, and the town, whose shown pose is blended between the tick
+before and the latest tick. `?nointerp` draws the latest tick as it is and holds the clip frame; `?fixeddt=<hz>`
+advances every frame by 1/hz s.
 
 `scripts/interp_check.mjs` (headless Chrome, SwiftShader, `?offscreen&bench&fixeddt=144`, W held, 300 frames per
-case, 2026-12-12, 4-core container):
+case, 2026-12-14, 4-core container; `w` is the worker's crowd). A pose counts as still when its palette (the three
+characters' hash; the crowd's, the town's and the IK pair's sums) equals the previous frame's; the crowd's is counted
+only in frames that draw a member:
 
-| crowd | frames the camera or player did not move, interpolation off | on | ns interpolating per frame, mean (on) |
-|---:|---:|---:|---:|
-| 0 | 175 of 300 | 0 of 300 | 18,000 |
-| 100 | 175 of 300 | 0 of 300 | 16,000 |
-| 2,000 | 175 of 300 | 0 of 300 | 27,667 and 100,667 (two runs) |
+| crowd | camera or player still, off / on | crowd still, off / on | characters' pose still, off / on | town / IK pose still, off / on | crowd pose still, off / on |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 175 / 0 of 300 | - | 237 / 0 of 300 | 175, 238 / 0, 0 of 300 | - |
+| 100 | 175 / 0 | 175 / 0 | 237 / 0 | 175, 238 / 0, 0 | 230 of 262 / 0 of 262 |
+| 2,000 | 175 / 0 | 175 / 0 | 237 / 0 | 175, 238 / 0, 0 | 230 of 262 / 0 of 263 |
+| 100w | 175 / 0 | 178 / 0 | 238 / 0 | 175, 238 / 0, 0 | 225 of 260 / 0 of 263 |
+| 2,000w | 175 / 0 | 183 / 0 | 237 / 0 | 175, 238 / 0, 0 | 226 of 262 / 0 of 263 |
+
+Before the bounded carry-on, 2,000w left the crowd still in 2 of 300 frames (its reply three ticks late).
 
 The page's clock has 100 µs steps (it is not cross-origin isolated), so the median is 0 and the means are counts of
 frames that crossed a step: read them as below 0.1 ms a frame, against a 6.94 ms frame at 144 Hz.

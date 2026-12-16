@@ -21,15 +21,16 @@ from app.net_fracture import FractureNetResult, run_fracture_session
 from app.skin_pass import build_palette_root, cpu_skin, palette_to_mats
 from app.skin_gpu import GpuSkinning, SkinJob
 from app.skin_pass import CpuSkinning, Skinning
-from app.assets import Character, parse_character, parse_ltexture, pose_palette, rest_palette, locals_at, pose_palette_frame, pose_palette_clip
+from app.assets import Character, parse_character, parse_ltexture, pose_palette, rest_palette, locals_at, pose_palette_frame, pose_palette_clip, pose_palette_at, pose_palette_blend
 from motion_match import build_match, m6_hash, _track as motion_track
 from app.town_motion import TownMotion
-from app.town_blend import TownBlend
+from app.town_blend import TownBlend, LocalPose, palette_between
 from app.debug_view import DEBUG_NONE, DEBUG_FLAT, DEBUG_SKY
 from app.foot_ik import foot_ik, Slope
 from app.rag_skin import rag_palette, pose_mat, placement
 from app.rag_fit import fitted_ragdoll_spec
 from geometry.mat import Mat4
+from procedural.camera_math import CameraPose, look_rotation
 from frontier.world import TEXTURE_LAYERS, LAYER_CESIUM, LAYER_PLANKS, LAYER_CONCRETE, tex, flag_grid
 from app.mesh_pass import vertex_normals
 from app.palette_table import PaletteTable
@@ -90,6 +91,29 @@ struct TexReadback(Movable):
         self.req4 = req4^
 
 
+struct C3Job(Movable):
+    """C3 on the page (docs/design/step5-rendering.md 1.8, ludens-playground#146): the engine's triplanar box face drawn
+    by a renderer of its own (layer 1 the engine's checker, as in ludens-engine tests/texture_c3_native.mojo) into an
+    offscreen target, read back. The renderer and target live until the readback ends."""
+
+    var target: Texture
+    var renderer: SceneRenderer
+    var hud: Hud
+    var cap: FrameCapture
+    var req: MapRequest
+
+    def __init__(out self, var target: Texture, var renderer: SceneRenderer, var hud: Hud, var cap: FrameCapture, var req: MapRequest):
+        self.target = target^
+        self.renderer = renderer^
+        self.hud = hud^
+        self.cap = cap^
+        self.req = req^
+
+
+comptime C3_W: UInt32 = 960
+comptime C3_H: UInt32 = 540
+
+
 struct Host(Movable):
     var boot: GPUBoot
     var surface: Surface
@@ -137,7 +161,9 @@ struct Host(Movable):
     var skin_fox: Int
     var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
-    var ext_rows: List[CrowdRow]  # W11: the worker's rows for this frame
+    var ext_hist: List[List[CrowdRow]]  # #146: the worker's last four replies, oldest first, each the crowd at a tick
+    var ext_ticks: List[Int]  # the world tick (FrameLoop.total_ticks) of each reply in ext_hist
+    var ext_req_tick: Int  # the world tick the request in flight brings the worker's crowd to
     var town: Optional[Town]  # the town's residents (ORCA, corner routes) and a guard; None until asked for
     var town_motion: Optional[TownMotion]  # E1: the town's characters' clips by motion matching on their velocity
     var flag_idx: List[UInt32]  # the banner mesh's triangles (ludens-engine#73)
@@ -163,6 +189,7 @@ struct Host(Movable):
     var rag_now: List[Mat4]
     var guard_down: Int  # B4: frames left with the skinned guard hidden while its figure lies on the ground
     var tex_job: Optional[TexReadback]
+    var c3_job: Optional[C3Job]
     var b3_job: Optional[B3Job]
     var palette_dropped: Int  # skinned members that did not fit PALETTE_MATRICES, counted since the page started
     var tier_near: Int  # crowd members drawn in the near tier last frame (reference baseline A)
@@ -190,6 +217,8 @@ struct Host(Movable):
     var loop: FrameLoop
     var crowd_due: Int  # ticks the step-7 crowd owes (it steps when drawn, one 1/60 s step per world tick)
     var town_prev: List[Vec3]  # the town's positions before its latest step
+    var town_pose_prev: List[LocalPose]  # #146: each resident's shown pose before the latest step (motion matching on)
+    var town_yaw_prev: List[Float64]  # and its drawn yaw
     var crowd_prev: List[CrowdRow]  # the crowd's rows before its latest step
     var drawn: List[Float64]  # the last draw: camera xyz, player feet xyz, interpolation ns, alpha, ticks, advance ns
 
@@ -251,7 +280,9 @@ struct Host(Movable):
         self.wall_layers = 0
         self.ik_yaws = List[Real]()
         self.crowd_ext = False
-        self.ext_rows = List[CrowdRow]()
+        self.ext_hist = List[List[CrowdRow]]()
+        self.ext_ticks = List[Int]()
+        self.ext_req_tick = 0
         self.contacts = 0
         self.reset_player = False
         self.knock_pending = False
@@ -264,6 +295,7 @@ struct Host(Movable):
         self.rag_rest = List[Mat4]()
         self.rag_now = List[Mat4]()
         self.tex_job = None
+        self.c3_job = None
         self.b3_job = None
         self.palette_dropped = 0
         self.tier_near = 0
@@ -289,6 +321,8 @@ struct Host(Movable):
         self.loop = FrameLoop()
         self.crowd_due = 0
         self.town_prev = List[Vec3]()
+        self.town_pose_prev = List[LocalPose]()
+        self.town_yaw_prev = List[Float64]()
         self.crowd_prev = List[CrowdRow]()
         self.drawn = List[Float64]()
         for _ in range(DRAWN_N):
@@ -337,7 +371,9 @@ struct Host(Movable):
         self.skin_fox = move.skin_fox
         self.crowd = move.crowd^
         self.crowd_ext = move.crowd_ext
-        self.ext_rows = move.ext_rows.copy()
+        self.ext_hist = move.ext_hist.copy()
+        self.ext_ticks = move.ext_ticks.copy()
+        self.ext_req_tick = move.ext_req_tick
         self.town = move.town^
         self.town_motion = move.town_motion^
         self.town_blend = move.town_blend^
@@ -363,6 +399,7 @@ struct Host(Movable):
         self.rag_rest = move.rag_rest^
         self.rag_now = move.rag_now^
         self.tex_job = move.tex_job^
+        self.c3_job = move.c3_job^
         self.shadow = move.shadow^
         self.shadow_on = move.shadow_on
         self.ao_on = move.ao_on
@@ -388,6 +425,8 @@ struct Host(Movable):
         self.loop = move.loop^
         self.crowd_due = move.crowd_due
         self.town_prev = move.town_prev^
+        self.town_pose_prev = move.town_pose_prev^
+        self.town_yaw_prev = move.town_yaw_prev^
         self.crowd_prev = move.crowd_prev^
         self.drawn = move.drawn^
 
@@ -628,12 +667,14 @@ struct Host(Movable):
             return interp_ns
         var c = self.cesium.value().copy()
         var f = self.fox.value().copy()
-        var cesium_mat = 1  # V1: CesiumMan's own texture (white until it is uploaded: the engine's layer fallback)
-        var pal = pose_palette(c, self.clock)
+        var cesium_mat = 1  # LAYER_CESIUM gets no texture (the Cesium logo is not shipped, #144): the engine's white layer fallback
+        # #146: with interpolation on, every skinned pose is sampled between the two clip frames around the clock (the clips
+        # are 30 fps, the page draws at up to 144 Hz); ?nointerp holds frame floor(clock * fps) as before
+        var pal = pose_palette_at(c, self.clock) if lerp_on else pose_palette(c, self.clock)
         var fox_base = c.joint_count
         # the circling Fox walks at 1.5 m/s, so it keeps the Walk clip (plan W3: the four-second cycle is gone)
         var fx = self.fox_clips[1].copy() if len(self.fox_clips) == 3 else f.copy()
-        var pal_fox = pose_palette(fx, self.clock)
+        var pal_fox = pose_palette_at(fx, self.clock) if lerp_on else pose_palette(fx, self.clock)
         pal.extend(pal_fox^)
         # the protagonist (plan W3): the Fox at the player's position, its clip chosen by the player's speed
         var speed = sqrt(vel[0] * vel[0] + vel[2] * vel[2])
@@ -646,16 +687,72 @@ struct Host(Movable):
             else:
                 pclip = self.fox_clips[2].copy()
         var player_base = len(pal) // 16
-        pal.extend(pose_palette(pclip, self.clock)^)
+        pal.extend((pose_palette_at(pclip, self.clock) if lerp_on else pose_palette(pclip, self.clock))^)
         self.pose_hash = _pose_hash(pal)
+        self.drawn[DRAWN_POSE_CHARS] = Float64(self.pose_hash)
+        var crowd_lo = len(pal)
+        var crowd_hi = len(pal)
         # crowd (step 7): the live backend's members, each at its own clip phase, one palette each after the two above.
         # The palette is a list of floats, 16 per matrix; pose_id is a matrix index.
         var crowd_rows = List[CrowdRow]()
+        # the clock's fraction of a clip frame: every crowd member and town resident on the default clip shares it, so
+        # the palette table still keys on the whole frame
+        var clip_f = self.clock * Float64(c.fps)
+        var crowd_frac = (clip_f - Float64(Int(clip_f))) if lerp_on else 0.0
         var crowd_bases = List[Int]()
         var crowd_idx = List[Int]()  # the row of each base: the members the palette holds, in the frustum
         if self.crowd:
             if self.crowd_ext:
-                crowd_rows = self.ext_rows.copy()
+                # #146: the worker's replies are snapshots at world ticks, and a reply comes a frame or more after its
+                # request and the page reads it on the next frame, so the latest reply is up to two ticks old when a frame
+                # is drawn (measured: 2 in every still frame of interp_check 100w); the crowd is drawn three ticks behind
+                # the world tick (time total_ticks - 3 + alpha), blended between the two replies around that time; past
+                # the latest reply it carries on at the last velocity for at most one tick, then holds
+                var ti = perf_counter_ns()
+                # W11: one pass writes the drawn rows: the reply a (and b, u: a + (b - a) * u) is chosen first, then the
+                # rows are filled once (it copied the latest reply, then the chosen one, then blended in place)
+                var nh = len(self.ext_hist)
+                var a_i = nh - 1
+                var b_i = nh - 1
+                var u = Real(0.0)
+                if lerp_on and nh >= 2:
+                    var t = Float64(self.loop.total_ticks) - 3.0 + Float64(self.loop.alpha)
+                    self.drawn[DRAWN_CROWD_T] = t
+                    self.drawn[DRAWN_CROWD_LATEST] = Float64(self.ext_ticks[nh - 1])
+                    self.drawn[DRAWN_CROWD_OLDEST] = Float64(self.ext_ticks[0])
+                    for j in range(nh - 1):
+                        var a_t = Float64(self.ext_ticks[j])
+                        var b_t = Float64(self.ext_ticks[j + 1])
+                        if t >= a_t and t <= b_t and b_t > a_t and len(self.ext_hist[j]) == len(self.ext_hist[j + 1]):
+                            a_i = j
+                            b_i = j + 1
+                            u = Real((t - a_t) / (b_t - a_t))
+                            break
+                    if t < Float64(self.ext_ticks[0]):
+                        a_i = 0
+                        b_i = 0
+                        u = Real(0.0)
+                    var l_t = Float64(self.ext_ticks[nh - 1])
+                    var p_t = Float64(self.ext_ticks[nh - 2])
+                    if t > l_t and l_t > p_t and len(self.ext_hist[nh - 1]) == len(self.ext_hist[nh - 2]):
+                        # a reply late by more than the delay (2000 members: 2 of 300 frames 3 ticks late): carry the
+                        # members on at their last velocity for at most one tick past the latest reply
+                        a_i = nh - 2
+                        b_i = nh - 1
+                        u = Real((min(t, l_t + 1.0) - p_t) / (l_t - p_t))
+                if nh > 0:
+                    ref ra = self.ext_hist[a_i]
+                    ref rb = self.ext_hist[b_i]
+                    if a_i == b_i:
+                        crowd_rows = rb.copy()
+                    else:
+                        crowd_rows = List[CrowdRow](capacity=len(rb))
+                        for k in range(len(rb)):
+                            var row = rb[k]
+                            row.x = ra[k].x + (rb[k].x - ra[k].x) * u
+                            row.z = ra[k].z + (rb[k].z - ra[k].z) * u
+                            crowd_rows.append(row)
+                interp_ns += perf_counter_ns() - ti
             else:
                 var cs = self.crowd.take()
                 # one 1/60 s step per world tick since the last draw (it stepped once a draw before)
@@ -681,6 +778,13 @@ struct Host(Movable):
             # does not grow with the crowd. A near or mid member that would not fit the palette is dropped with the rest
             # after it and counted in palette_dropped.
             # W11 LOD: a member outside the view (20 % margin) gets no pose and no draw; its row is still stepped.
+            var sx = Float64(0)
+            var sz = Float64(0)
+            for r in crowd_rows:
+                sx += Float64(r.x)
+                sz += Float64(r.z)
+            self.drawn[DRAWN_CROWD_X] = sx
+            self.drawn[DRAWN_CROWD_Z] = sz
             var vis = List[Int]()
             var dist = List[Int]()
             for k in range(len(crowd_rows)):
@@ -723,7 +827,7 @@ struct Host(Movable):
                     var fr = (Int(self.clock * Float64(c.fps)) + crowd_rows[k].offset) % c.frames
                     var b = table.find(fr)
                     if b < 0:
-                        b = table.add(fr, pose_palette_frame(c, fr))
+                        b = table.add(fr, pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac))
                     if b < 0:
                         self.palette_dropped += len(order) - j
                         break
@@ -740,7 +844,7 @@ struct Host(Movable):
                             var tfr = (now + tf * c.frames // TABLE_FRAMES) % c.frames
                             var tb = table.find(tfr)
                             if tb < 0:
-                                tb = table.add(tfr, pose_palette_frame(c, tfr))
+                                tb = table.add(tfr, pose_palette_blend(c, c.clip, Float64(tfr) + crowd_frac))
                             slot_bases.append(tb)
                         if -1 in slot_bases:
                             self.palette_dropped += len(order) - j
@@ -750,12 +854,14 @@ struct Host(Movable):
                     crowd_idx.append(k)
                     self.tier_far += 1
             pal = table.palette.copy()
+            crowd_hi = len(pal)
         # the town (plan stage 3): 24 residents and the guard, each a CesiumMan at its ORCA position, its clip phase spread
         var town_rows = List[Vec3]()
         var town_bases = List[Int]()
         var town_guard = -1  # W6: the guard's row, drawn in a distinct colour
         var town_yaw = List[Float64]()  # E1: each character turned to face its velocity
         var rag_items = List[Int]()  # V5: the palette base of the knocked-down guard, when it is drawn
+        var town_lo = len(pal)
         if self.town:
             var tn = self.town.take()
             town_guard = tn.guard
@@ -767,11 +873,19 @@ struct Host(Movable):
                 if self.town_motion:
                     ref tm = self.town_motion.value()
                     ref tb = self.town_blend.value()
-                    pal.extend(tb.palette(k, tm, c))
-                    town_yaw.append(Float64(tb.drawn_yaw(k, tm)))
+                    if lerp_on and len(self.town_pose_prev) == len(tn.crowd.pos):
+                        # #146: the shown pose and yaw between the tick before and the latest tick
+                        pal.extend(palette_between(self.town_pose_prev[k], tb.local_pose(k, tm, c), self.loop.alpha, c))
+                        var y0 = self.town_yaw_prev[k]
+                        var dy = Float64(tb.drawn_yaw(k, tm)) - y0
+                        dy -= 6.283185307179586 * Float64(Int(dy / 6.283185307179586 + (0.5 if dy >= 0.0 else -0.5)))
+                        town_yaw.append(y0 + dy * self.loop.alpha)
+                    else:
+                        pal.extend(tb.palette(k, tm, c))
+                        town_yaw.append(Float64(tb.drawn_yaw(k, tm)))
                 else:
                     var fr = (Int(self.clock * Float64(c.fps)) + 7 * k) % c.frames
-                    pal.extend(pose_palette_frame(c, fr))
+                    pal.extend(pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac) if lerp_on else pose_palette_frame(c, fr))
                     town_yaw.append(0.0)
                 var ti = perf_counter_ns()
                 var tp = tn.crowd.pos[k]
@@ -791,12 +905,14 @@ struct Host(Movable):
             pal.extend(rag_palette(c, clip, min(self.knock_frame, nfr - 1), placement(self.knock_pos, self.knock_yaw), self.rag_rest, self.rag_now))
             rag_items.append(rag_base)
         # E2: two CesiumMen on 20 degree ramps in the hub, walking in place uphill along +x: foot IK on (x 4), off (x 9)
+        var town_hi = len(pal)
         var ik_bases = List[Int]()
         var ik_yaw = Float64(0)
         if len(c.motion) > 1:
             ref clip = c.motion[1]  # the slow walk (kind 102)
             var nfr = len(clip) // (10 * c.joint_count)
             var fr = Int(self.clock * Float64(c.fps)) % nfr
+            var ik_frac = crowd_frac  # the same clock and fps
             if len(self.ik_yaws) != nfr:
                 var cc = c.copy()
                 cc.clip = clip.copy()
@@ -811,7 +927,7 @@ struct Host(Movable):
             for side in range(2):
                 if len(pal) // 16 + c.joint_count > PALETTE_MATRICES:
                     break
-                var r = foot_ik(c, clip, fr, slope, side == 0)
+                var r = foot_ik(c, clip, Float64(fr) + (ik_frac if lerp_on else 0.0), slope, side == 0)
                 if side == 0:
                     self.ik_worst_um = max(self.ik_worst_um, Int(max(abs(r.err_l), abs(r.err_r)) * 1e6))
                     self.ik_raw_um = max(self.ik_raw_um, Int(max(abs(r.raw_l), abs(r.raw_r)) * 1e6))
@@ -819,6 +935,10 @@ struct Host(Movable):
                 ik_bases.append(len(pal) // 16)
                 pal.extend(r.palette.copy())
         self.palette_used = len(pal) // 16
+        # #146: a sum of each group's palette floats; the same sum in two frames means that group's poses did not move
+        self.drawn[DRAWN_POSE_CROWD] = _float_sum(pal, crowd_lo, crowd_hi)
+        self.drawn[DRAWN_POSE_TOWN] = _float_sum(pal, town_lo, town_hi)
+        self.drawn[DRAWN_POSE_IK] = _float_sum(pal, ik_bases[0] * 16, len(pal)) if len(ik_bases) > 0 else 0.0
         self.renderer.value().skin_palette = pal^
         # the Fox walks a circle of radius 6 m round the hub's centre and faces its direction of travel (a yaw about +Y;
         # the glTF model faces +Z)
@@ -936,6 +1056,15 @@ struct Host(Movable):
         for i in range(n):
             if i == n - 1 and self.town:
                 self.town_prev = self.town.value().crowd.pos.copy()
+                self.town_pose_prev = List[LocalPose]()
+                self.town_yaw_prev = List[Float64]()
+                if self.town_motion and self.town_blend and self.cesium:
+                    ref tm = self.town_motion.value()
+                    ref tb = self.town_blend.value()
+                    ref cc = self.cesium.value()
+                    for a in range(tm.agents()):
+                        self.town_pose_prev.append(tb.local_pose(a, tm, cc))
+                        self.town_yaw_prev.append(Float64(tb.drawn_yaw(a, tm)))
             self._town_step(m)
         self.crowd_due = min(self.crowd_due + n, 8)
         self.world = m^
@@ -1075,7 +1204,16 @@ comptime DRAWN_INTERP_NS = 6  # ns spent interpolating in the draw (scene items,
 comptime DRAWN_ALPHA = 7
 comptime DRAWN_TICKS = 8  # world ticks the frame ran
 comptime DRAWN_ADVANCE_NS = 9  # ns in FrameLoop.advance (the ticks, and with interpolation the scene kept before the last)
-comptime DRAWN_N = 10
+comptime DRAWN_CROWD_X = 10  # #146: the sum of the crowd's drawn (blended) x, and of z; 0 without a crowd
+comptime DRAWN_CROWD_Z = 11
+comptime DRAWN_CROWD_T = 12  # #146: the worker crowd's drawn time in world ticks, and its latest and oldest reply's tick
+comptime DRAWN_CROWD_LATEST = 13
+comptime DRAWN_CROWD_OLDEST = 14
+comptime DRAWN_POSE_CHARS = 15  # #146: the hash of the three characters' palettes (pose_hash)
+comptime DRAWN_POSE_CROWD = 16  # the sum of the crowd's palette floats, of the town's, of the two IK men's
+comptime DRAWN_POSE_TOWN = 17
+comptime DRAWN_POSE_IK = 18
+comptime DRAWN_N = 19
 comptime SNAP_M2 = 4.0  # an item or resident that moved more than 2 m in one tick is drawn where it is (it was placed)
 
 
@@ -1611,6 +1749,13 @@ def playground_host_frontier_teleport(app: UInt64, x: Int32, z: Int32) abi("C") 
         return -2
 
 
+def _float_sum(v: List[Float32], lo: Int, hi: Int) -> Float64:
+    var t = Float64(0)
+    for i in range(lo, hi):
+        t += Float64(v[i])
+    return t
+
+
 def _pose_hash(pal: List[Float32]) -> UInt32:
     """FNV-1a over every palette float, each rounded to 1e-6 (a pose that moves changes it; a still pose does not)."""
     var h = UInt32(2166136261)
@@ -1694,7 +1839,7 @@ def playground_host_interpolate(app: UInt64, on: Int32) abi("C") -> Int32:
 @export
 def playground_host_drawn(app: UInt64, which: Int32) abi("C") -> Float64:
     """#126: the last draw: 0..2 camera xyz, 3..5 the player's drawn feet xyz, 6 ns spent interpolating, 7 alpha, 8 world
-    ticks the frame ran, 9 ns in the loop's advance. 0 for another index."""
+    ticks the frame ran, 9 ns in the loop's advance, 10 and 11 the sums of the crowd's drawn x and z, 12 the Worker crowd's drawn time in ticks, 13 and 14 its latest and oldest reply's tick. 0 for another index."""
     var h = _host(app)
     if which < 0 or Int(which) >= len(h[].drawn):
         return 0.0
@@ -1877,6 +2022,56 @@ def playground_host_texture_result(app: UInt64) abi("C") -> Float64:
 
 
 @export
+def playground_host_c3_start(app: UInt64) abi("C") -> Int32:
+    """C3 on the page: draw a 1 m material-2 cube seen down -X from (4, 1/16, 1/16) with the engine's own textures, the
+    view of ludens-engine tests/texture_c3_native.mojo, and start reading the frame back. 0 started, -1 failed."""
+    var h = _host(app)
+    try:
+        ref dev = h[].boot.device()
+        var format = WGPUTextureFormat.RGBA8Unorm
+        var target = dev.create_texture(C3_W, C3_H, 1, format, WGPUTextureUsage.RENDER_ATTACHMENT | WGPUTextureUsage.COPY_SRC, label="c3_target")
+        var rot = look_rotation(Vec3(Real(-1.0), Real(0.0), Real(0.0), Real(0.0)), Vec3(Real(0.0), Real(1.0), Real(0.0), Real(0.0)))
+        var aspect = Real(Float32(C3_W) / Float32(C3_H))
+        var cam = CameraPose(Vec3(Real(4.0), Real(0.0625), Real(0.0625), Real(0.0)), rot, Real(0.7), aspect, Real(0.1), Real(100.0))
+        var view = View(cam, aspect)
+        var hud = Hud(dev, format)
+        var renderer = SceneRenderer(dev, format, view)
+        renderer.begin(view)
+        renderer.push(DrawItem(-1, Vec3(Real(0.0), Real(0.0), Real(0.0), Real(0.0)), 0.0, 0.0, 0.0, 1.0,
+                               Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
+                               renderer.cube, -1, 2))
+        renderer.draw(dev, target.handle().raw, C3_W, C3_H, hud)
+        var cap = FrameCapture(dev, C3_W, C3_H)
+        var req = cap.capture(dev, target.handle().raw)
+        h[].c3_job = C3Job(target^, renderer^, hud^, cap^, req^)
+        return 0
+    except e:
+        print("playground_host_c3_start:", e)
+        return -1
+
+
+@export
+def playground_host_c3_result(app: UInt64) abi("C") -> Int64:
+    """-1 while the readback is pending, -2 if there is none, else the centre pixel as r << 16 | g << 8 | b (about
+    119, 18, 18 expected: the first checker cell, red, lit by 0.5947)."""
+    var h = _host(app)
+    if not h[].c3_job:
+        return -2
+    if not h[].c3_job.value().req.ready():
+        return -1
+    try:
+        var job = h[].c3_job.take()
+        var px = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(job.req.take()))
+        var off = (Int(C3_H) // 2) * Int(padded_row_pitch(C3_W)) + (Int(C3_W) // 2) * 4
+        var rgb = Int64(px[off]) << 16 | Int64(px[off + 1]) << 8 | Int64(px[off + 2])
+        job.cap.unmap()
+        return rgb
+    except e:
+        print("playground_host_c3_result:", e)
+        return -2
+
+
+@export
 def playground_host_b3_start(app: UInt64, which: Int32, frame: Int32) abi("C") -> Int32:
     """B3 (design 1.10): start one (character, clip frame) pair. which: 1 CesiumMan, 2 Fox. The CPU reference runs now;
     the GPU compute job is submitted and collected by playground_host_b3_result. 0 started, -1 not ready."""
@@ -1991,20 +2186,44 @@ def playground_host_crowd_ext(app: UInt64, on: Int32) abi("C") -> Int32:
     if not h[].crowd:
         return -1
     h[].crowd_ext = on != 0
+    h[].ext_hist.clear()  # replies of an earlier crowd or worker are not blended with the next one's
+    h[].ext_ticks.clear()
     return 0
 
 
 @export
 def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> Int32:
-    """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1."""
+    """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1.
+    The host keeps the last four replies; the oldest one's list is refilled for the new reply (no allocation once four
+    are kept)."""
     var h = _host(app)
+    if n < 0:
+        return -1
     var src = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
     var rows = List[CrowdRow]()
+    if len(h[].ext_hist) >= 4:
+        rows = h[].ext_hist.pop(0)
+        _ = h[].ext_ticks.pop(0)
+        rows.clear()
+    rows.reserve(Int(n))
     for i in range(Int(n)):
         rows.append(CrowdRow(Real(Float64(src.unsafe_offset(4 * i)[])), Real(Float64(src.unsafe_offset(4 * i + 1)[])),
                              Int(src.unsafe_offset(4 * i + 2)[]), Int(src.unsafe_offset(4 * i + 3)[])))
-    h[].ext_rows = rows^
+    h[].ext_hist.append(rows^)
+    h[].ext_ticks.append(h[].ext_req_tick)
     return 0
+
+
+@export
+def playground_host_crowd_take_due(app: UInt64) abi("C") -> Int32:
+    """#146: the world ticks the worker's crowd owes since the last request (at most 8), now zero; the page asks the worker
+    for that many steps, so the worker steps once per world tick (it stepped once per frame before: 2.4 times too fast at
+    144 Hz). The reply's rows are the crowd at the current world tick."""
+    var h = _host(app)
+    var n = h[].crowd_due
+    h[].crowd_due = 0
+    h[].ext_req_tick = h[].loop.total_ticks
+    return Int32(n)
 
 
 @export

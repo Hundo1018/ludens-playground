@@ -111,7 +111,8 @@ license = "CC-BY-4.0"
 author = "Cesium (model); Khronos glTF-Sample-Assets (distribution)"
 source_page = "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan"
 # The model's README lists the Cesium logo under a separate LicenseRef-LegalMark-Cesium. The converter does not carry
-# textures, so the logo is not shipped. Read those terms before any texture from this file is used.
+# textures, so the logo is not shipped. PR #93 (V1) once extracted it into cesium_base.ltexture and the page shipped it;
+# #144 (2026-12-15, user's choice) removed it again. Read those terms before any texture from this file is used.
 changes = "converted by ludens-engine's scripts/assets/convert_glb.py to the playground's v2 format: geometry, skin, animation samples, root transform and rest-pose data; textures and materials not carried over"
 
 [[asset]]
@@ -332,7 +333,18 @@ sha256 = "ea189990c0fb9a700187ccc740eda72400341a082305a163867467d96346460d"
 license = "CC0-1.0"
 author = "Juhani Junkala"
 source_page = "https://opengameart.org/content/5-chiptunes-action"
-changes = "ember: the five tracks encoded by scripts/ember_audio.py to MP3 (44.1 kHz stereo, 112 kbit/s) as calm, fight, deep, boss and end; no edits to the music"
+changes = "ember: Title Screen, Level 3 and Ending encoded by scripts/ember_audio.py to MP3 (44.1 kHz stereo, 112 kbit/s) as calm, boss and end; no edits to the music"
+
+[[asset]]
+id = "music_glitch_stairs_stems"
+kind = "sound"
+url = "https://opengameart.org/sites/default/files/glitchstairs_2.zip"
+file = "glitch_stairs.zip"
+sha256 = "13055a003b55deeb29c21e961ab4feea2f54d2a0cf44602ba52ed50c85836a0c"
+license = "CC0-1.0"
+author = "inthepixel"
+source_page = "https://opengameart.org/content/glitch-stairs"
+changes = "ember: the layered loop of the fight rooms. scripts/ember_audio.py joins Loops/Chords1+Chords2 and DrumBass1+DrumBass2, takes Melody1 and Flute1 cut to the same 846,336 frames (their last 256 frames dropped), scaled by 0.35, 24-bit to 16-bit, as four FLAC layers; no other edits"
 
 [[asset]]
 id = "sound_rpg_sound_pack"

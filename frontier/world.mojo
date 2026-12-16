@@ -143,7 +143,7 @@ def zone_name(zone: Int) -> String:
 comptime LAYER_CONCRETE = 1  # concrete_wall_003
 comptime LAYER_GROUND = 2  # rocks_ground_01
 comptime LAYER_FOX = 3
-comptime LAYER_CESIUM = 4  # CesiumMan's own texture
+comptime LAYER_CESIUM = 4  # CesiumMan's layer; its texture is not shipped (#144), so it draws white
 comptime LAYER_BLOCKS = 5  # medieval_blocks_02
 comptime LAYER_BRICK = 6  # castle_brick_07
 comptime LAYER_PLASTER = 7  # plastered_wall_02
@@ -190,10 +190,11 @@ def _mix(h: UInt64, v: UInt64) -> UInt64:
     return (h ^ v) * FNV_PRIME
 
 
-def cell_rng(ix: Int, iz: Int) -> Pcg32:
-    """The generator of one cell (ludens-core's Pcg32), seeded from the cell's coordinates, so a cell's scenery depends
-    only on where it is."""
-    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325), UInt64(ix + 1000)), UInt64(iz + 1000)))
+def cell_rng(seed: UInt64, ix: Int, iz: Int) -> Pcg32:
+    """The generator of one cell (ludens-core's Pcg32), seeded from the world seed and the cell's coordinates, so a
+    cell's scenery depends only on the seed and where it is. Seed 0 is the fixed world (the basis alone, as before seeds
+    existed, ludens-engine #115)."""
+    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325) ^ seed, UInt64(ix + 1000)), UInt64(iz + 1000)))
 
 
 def cell_span(mut r: Pcg32, lo: Float64, hi: Float64) -> Float64:
@@ -257,6 +258,7 @@ def _cell_item(p00: Vec3, p10: Vec3, p01: Vec3, p11: Vec3, color: Vec3) -> DrawI
 
 
 struct Frontier(Movable):
+    var seed: UInt64  # the world seed: the scenery of every cell (cell_rng); 0 = the fixed world
     var world: EmbedWorld
     var part: WorldPartition
     var spec_color: List[Vec3]  # parallel to part.specs
@@ -293,7 +295,8 @@ struct Frontier(Movable):
     var rag_boxes: Bool  # V5: draw the figure as boxes; the host turns it off when it draws CesiumMan on the bodies
     var fracture_events: Int  # fracture events (bonds broken or fragments evicted) since the start (W7)
 
-    def __init__(out self) raises:
+    def __init__(out self, seed: UInt64 = 0) raises:
+        self.seed = seed
         self.world = EmbedWorld(1.0 / 60.0, G)
         self.part = WorldPartition(CELL, LOAD_R, UNLOAD_R)
         self.spec_color = List[Vec3]()
@@ -338,6 +341,7 @@ struct Frontier(Movable):
         self._build()
 
     def __init__(out self, *, deinit move: Self):
+        self.seed = move.seed
         self.world = move.world^
         self.part = move.part^
         self.spec_color = move.spec_color^
@@ -395,7 +399,7 @@ struct Frontier(Movable):
         var x0 = Float64(ix) * CELL
         var z0 = Float64(iz) * CELL
         var zone = zone_of(x0 + CELL * 0.5, z0 + CELL * 0.5)
-        var rng = cell_rng(ix, iz)
+        var rng = cell_rng(self.seed, ix, iz)
         var base = zone_color(zone)
         if zone == ZONE_HUB:
             # four pillars
@@ -628,6 +632,9 @@ struct Frontier(Movable):
                 culled += 1
                 continue
             out.append(w.copy())
+        # the moving set pieces below (fragments, pendulum, rope, banner, knocked-down figure) are culled like the rest:
+        # before #145 they were always drawn, so the camp's banner cells showed in every view of the town
+        var n_fixed = len(out)
         # the quarry wall's fragments, each drawn at its own pose (plan card 2a: a box per fragment)
         if self.world.fracture_on:
             for i in range(self.world.fracture.fragments()):
@@ -679,10 +686,33 @@ struct Frontier(Movable):
             var half = self.rag_spec.half[i]
             out.append(tex(DrawItem(1 if self.rag_spec.kind[i] == RAG_SPHERE else 0, rs.pos, Float64(rs.rot.x), Float64(rs.rot.y), Float64(rs.rot.z), Float64(rs.rot.w),
                                 half, Vec3(1.0, 0.45, 0.4, 0.0)), LAYER_HESSIAN))
+        if self.culling:
+            var kept = List[DrawItem]()
+            for i in range(len(out)):
+                if i < n_fixed or self._item_visible(fr, out[i]):
+                    kept.append(out[i].copy())
+                else:
+                    culled += 1
+            out = kept^
         # the player is drawn by the host as a skinned character (plan W3), not here
         self.drawn = len(out)
         self.culled = culled
         return out^
+
+    def _item_visible(self, fr: Frustum, it: DrawItem) -> Bool:
+        """Frustum test of one set-piece item: its bounding sphere, or for the banner's dynamic mesh (drawn at the
+        origin, its vertices the cloth's particles) the sphere round those particles."""
+        if it.mesh_id >= 0 and it.mesh_id == self.flag_mesh and self.flag:
+            ref xs = self.flag.value().x
+            var lo = xs[0]
+            var hi = xs[0]
+            for p in xs:
+                for k in range(3):
+                    lo[k] = min(lo[k], p[k])
+                    hi[k] = max(hi[k], p[k])
+            return fr.aabb_visible(lo, hi)
+        var h = it.half
+        return fr.sphere_visible(it.pos, sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]))
 
     def flag_positions(self) -> List[Float32]:
         """The banner's particle positions, 3 floats each (empty before the camp is built)."""
