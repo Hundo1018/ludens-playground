@@ -20,6 +20,7 @@ from geometry.vec import Real
 comptime IDLE_FROM = 540  # the walk stops at this tick, 60 ticks before T = 600
 comptime PREDICT_T = 600
 comptime PREDICT_SEED = UInt64(55)
+comptime SEEN_HISTORY = 256  # ticks of positions CoupledSim keeps to judge player 0's move where its client saw the others
 
 
 def walk(p: Int, t: Int) -> PlayerInput:
@@ -50,9 +51,11 @@ struct PredictRun(Movable):
     var worst_predicted_mm: Int  # max over those ticks of |predicted - truth|
     var worst_idle_mm: Int  # the same, over ticks from IDLE_FROM + 60 on
     var worst_lag_mm: Int  # max over frames of |predicted now - shown|
+    var worst_ahead: Int  # max over frames of the predicted tick minus the newest snapshot tick (the replay length)
     var p0_equal_at_end: Bool  # player 0's tick, x and z equal the truth at T
     var blocks: Int  # moves of player 0 the coupled sim refused (0 for the independent sim)
     var world_equal_at_end: Bool  # the whole world hash of the predicted sim equals the server's at T
+    var closest_mm: Int  # coupled sim: the closest player 0 came to another player on the server (-1 for the others)
 
     def __init__(out self):
         self.frames = List[PredictFrame]()
@@ -60,9 +63,11 @@ struct PredictRun(Movable):
         self.worst_predicted_mm = 0
         self.worst_idle_mm = 0
         self.worst_lag_mm = 0
+        self.worst_ahead = 0
         self.p0_equal_at_end = False
         self.blocks = 0
         self.world_equal_at_end = False
+        self.closest_mm = -1
 
 
 def run_predict(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) raises -> PredictRun:
@@ -193,19 +198,39 @@ def _get_i(data: List[UInt8], mut pos: Int) raises -> Int:
     return v
 
 
+def seen_input(i: PlayerInput, age: Int) -> PlayerInput:
+    """Player 0's input with the age of the snapshot its client showed when it was made (ticks, 0 to 255) in the
+    buttons byte, which CoupledSim with history > 0 reads."""
+    return PlayerInput(i.tick, i.player, i.mx, i.mz, UInt8(max(0, min(age, 255))))
+
+
 struct CoupledSim(NetSim):
+    """FrontierSim's walk with one coupling: a move of player 0 that would bring it within 1 m of another player is
+    refused. history 0: the others are taken where they stand now. history > 0 (#147): the others are taken where
+    player 0's client saw them when it sent the input, the same rule as a lag-compensated shot. Player 0's input then
+    carries in its buttons byte (this sim has no buttons) how many ticks older than the input that snapshot was
+    (`seen_input`); the sim keeps every player's position for the last `history` ticks, as part of its state, so the
+    server and a client replaying its own inputs resolve the move alike."""
     var count: Int
     var now: Int
     var x: List[Int]  # millimetres, one per player
     var z: List[Int]
     var blocked: Int  # player 0's refused moves, a diagnostic; not part of the state
+    var closest2: Int  # the smallest squared distance from player 0 to another player after a step, a diagnostic
+    var history: Int
+    var rx: List[Int]  # every player's position at the start of tick t, slot (t % history) * count + p
+    var rz: List[Int]
 
-    def __init__(out self, count: Int):
+    def __init__(out self, count: Int, history: Int = 0):
         self.count = count
         self.now = 0
         self.x = List[Int](length=count, fill=0)
         self.z = List[Int](length=count, fill=0)
         self.blocked = 0
+        self.closest2 = -1
+        self.history = history
+        self.rx = List[Int](length=history * count, fill=0)
+        self.rz = List[Int](length=history * count, fill=0)
         for p in range(count):
             self.x[p] = (p * 2000) - (count - 1) * 1000
             self.z[p] = 0
@@ -216,24 +241,38 @@ struct CoupledSim(NetSim):
     def tick(self) -> Int:
         return self.now
 
-    def _too_close(self, nx: Int, nz: Int) -> Bool:
-        """The move of player 0 to (nx, nz) would bring it within the radius of another player, and closer than now."""
+    def _too_close(self, nx: Int, nz: Int, seen: Int) -> Bool:
+        """The move of player 0 to (nx, nz) would bring it within the radius of another player, and closer than now.
+        The other player is taken where it stood at the start of tick seen (history > 0), or where it stands now."""
+        var base = (seen % self.history) * self.count if self.history > 0 else 0
         for q in range(1, self.count):
-            var dx = nx - self.x[q]
-            var dz = nz - self.z[q]
+            var qx = self.rx[base + q] if self.history > 0 else self.x[q]
+            var qz = self.rz[base + q] if self.history > 0 else self.z[q]
+            var dx = nx - qx
+            var dz = nz - qz
             var d2 = dx * dx + dz * dz
-            var ox = self.x[0] - self.x[q]
-            var oz = self.z[0] - self.z[q]
+            var ox = self.x[0] - qx
+            var oz = self.z[0] - qz
             var now2 = ox * ox + oz * oz
             if d2 < COUPLE_R2 and d2 < now2:
                 return True
         return False
 
     def step(mut self, inputs: List[PlayerInput]) raises:
-        # player 0 first, against the others' positions at the start of this tick, so every replica resolves it alike
+        # record where everyone stands at the start of this tick; the slot it overwrites held tick now - history, which
+        # no input can name (the age is at most history - 1)
+        var seen = self.now
+        if self.history > 0:
+            var cur = (self.now % self.history) * self.count
+            for p in range(self.count):
+                self.rx[cur + p] = self.x[p]
+                self.rz[cur + p] = self.z[p]
+            # before tick 0 nobody moved, so an age past the start means the start
+            seen = max(0, self.now - min(Int(inputs[0].buttons), self.history - 1))
+        # player 0 first, against the others as its client saw them, so every replica resolves it alike
         var nx0 = max(-BOUND, min(BOUND, self.x[0] + Int(inputs[0].mx) * MM_PER_STEP))
         var nz0 = max(-BOUND, min(BOUND, self.z[0] + Int(inputs[0].mz) * MM_PER_STEP))
-        if self._too_close(nx0, nz0):
+        if self._too_close(nx0, nz0, seen):
             self.blocked += 1
         else:
             self.x[0] = nx0
@@ -242,6 +281,10 @@ struct CoupledSim(NetSim):
             var i = inputs[p]
             self.x[p] = max(-BOUND, min(BOUND, self.x[p] + Int(i.mx) * MM_PER_STEP))
             self.z[p] = max(-BOUND, min(BOUND, self.z[p] + Int(i.mz) * MM_PER_STEP))
+        for q in range(1, self.count):
+            var d2 = (self.x[0] - self.x[q]) ** 2 + (self.z[0] - self.z[q]) ** 2
+            if self.closest2 < 0 or d2 < self.closest2:
+                self.closest2 = d2
         self.now += 1
 
     def save(self) -> List[UInt8]:
@@ -250,6 +293,9 @@ struct CoupledSim(NetSim):
         for p in range(self.count):
             _put_i(out, self.x[p])
             _put_i(out, self.z[p])
+        for k in range(len(self.rx)):
+            _put_i(out, self.rx[k])
+            _put_i(out, self.rz[k])
         return out^
 
     def load(mut self, data: List[UInt8]) raises:
@@ -258,6 +304,9 @@ struct CoupledSim(NetSim):
         for p in range(self.count):
             self.x[p] = _get_i(data, pos)
             self.z[p] = _get_i(data, pos)
+        for k in range(len(self.rx)):
+            self.rx[k] = _get_i(data, pos)
+            self.rz[k] = _get_i(data, pos)
 
     def hash(self) -> UInt64:
         var h = FNV_OFFSET
@@ -265,37 +314,42 @@ struct CoupledSim(NetSim):
         for p in range(self.count):
             h = (h ^ UInt64(self.x[p] + 2147483648)) * FNV_PRIME
             h = (h ^ UInt64(self.z[p] + 2147483648)) * FNV_PRIME
+        for k in range(len(self.rx)):
+            h = (h ^ UInt64(self.rx[k] + 2147483648)) * FNV_PRIME
+            h = (h ^ UInt64(self.rz[k] + 2147483648)) * FNV_PRIME
         return h
 
 
-def run_predict_coupled(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) raises -> PredictRun:
+def run_predict_coupled(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int, history: Int = 0) raises -> PredictRun:
     """One server, NP clients on their own links, and the local predicted sim for player 0. Runs until every client
     holds tick T and the predicted sim reaches it."""
-    var srv = SnapshotServer[CoupledSim](CoupledSim(NP), 1)  # a snapshot every tick
+    var srv = SnapshotServer[CoupledSim](CoupledSim(NP, history), 1)  # a snapshot every tick
     var clients = List[SnapshotClient[CoupledSim]]()
     var up = List[SimLink]()
     var down = List[SimLink]()
     for p in range(NP):
-        clients.append(SnapshotClient[CoupledSim](CoupledSim(NP), p))
+        clients.append(SnapshotClient[CoupledSim](CoupledSim(NP, history), p))
         up.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 7919))
         down.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 104729 + 1))
-    var pred = CoupledSim(NP)
+    var pred = CoupledSim(NP, history)
     var predicted_hist = List[Int]()  # the predicted x after k steps, at index k
     predicted_hist.append(pred.x[0])
     var run = PredictRun()
     var last_recon = -1  # the newest snapshot tick the predicted sim has been reconciled with
     var f = 0
+    var ages = List[Int]()  # per tick: how old client 0's newest snapshot was when it made its input for that tick
     while f < 5000:
+        ages.append(f - max(clients[0].newest, 0))
         # the local player's input for this frame, applied to the predicted sim at once
         if pred.now < T:
             var ins = List[PlayerInput]()
             for p in range(NP):
-                ins.append(coupled_walk(p, pred.now) if p == 0 else PlayerInput.neutral(pred.now, p))
+                ins.append(seen_input(coupled_walk(p, pred.now), ages[pred.now]) if p == 0 else PlayerInput.neutral(pred.now, p))
             pred.step(ins)
             predicted_hist.append(pred.x[0])
         for p in range(NP):
             if clients[p].newest < T:
-                clients[p].submit(coupled_walk(p, f))
+                clients[p].submit(seen_input(coupled_walk(p, f), ages[f]) if p == 0 else coupled_walk(p, f))
         for p in range(NP):
             up[p].send(f, clients[p].outgoing(NP))
         for p in range(NP):
@@ -309,10 +363,12 @@ def run_predict_coupled(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: 
                 clients[p].receive(NP, m)
         # the shown client's newest snapshot, decoded: its x, and the error against the predicted sim at that tick
         var shown = clients[0].newest
+        if shown >= 0 and pred.now - shown > run.worst_ahead:
+            run.worst_ahead = pred.now - shown
         var slot = shown % len(clients[0].have) if shown >= 0 else 0
         var shown_mm = 0
         if shown >= 0 and clients[0].have[slot] == shown:
-            var truth = CoupledSim(NP)
+            var truth = CoupledSim(NP, history)
             truth.load(clients[0].bytes[slot])
             shown_mm = truth.x[0]
             if shown < len(predicted_hist):
@@ -333,7 +389,7 @@ def run_predict_coupled(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: 
                 for t in range(shown, target):
                     var replay = List[PlayerInput]()
                     for p in range(NP):
-                        replay.append(coupled_walk(p, t) if p == 0 else PlayerInput.neutral(t, p))
+                        replay.append(seen_input(coupled_walk(p, t), ages[t]) if p == 0 else PlayerInput.neutral(t, p))
                     pred.step(replay)
                 last_recon = shown
         run.frames.append(PredictFrame(srv.sim.x[0], pred.x[0], shown_mm))
@@ -348,25 +404,26 @@ def run_predict_coupled(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: 
     # players are idle from IDLE_FROM on, so the reconciled sim holds their exact state once a snapshot after that arrives.
     var slot_t = T % len(clients[0].have)
     if clients[0].have[slot_t] == T:
-        var truth_t = CoupledSim(NP)
+        var truth_t = CoupledSim(NP, history)
         truth_t.load(clients[0].bytes[slot_t])
         run.p0_equal_at_end = truth_t.x[0] == pred.x[0] and truth_t.z[0] == pred.z[0] and truth_t.now == pred.now
         run.world_equal_at_end = truth_t.hash() == pred.hash()
     run.blocks = srv.sim.blocked
+    run.closest_mm = Int(Float64(srv.sim.closest2) ** 0.5)
     return run^
 
-def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) raises -> PredictRun:
+def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int, history: Int = 0) raises -> PredictRun:
     """One server, NP clients on their own links, and the local predicted sim for player 0. Runs until every client
     holds tick T and the predicted sim reaches it."""
-    var srv = SnapshotServer[CoupledSim](CoupledSim(NP), 1)  # a snapshot every tick
+    var srv = SnapshotServer[CoupledSim](CoupledSim(NP, history), 1)  # a snapshot every tick
     var clients = List[SnapshotClient[CoupledSim]]()
     var up = List[SimLink]()
     var down = List[SimLink]()
     for p in range(NP):
-        clients.append(SnapshotClient[CoupledSim](CoupledSim(NP), p))
+        clients.append(SnapshotClient[CoupledSim](CoupledSim(NP, history), p))
         up.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 7919))
         down.append(SimLink(latency, jitter, loss, seed + UInt64(p) * 104729 + 1))
-    var pred = CoupledSim(NP)
+    var pred = CoupledSim(NP, history)
     var predicted_hist = List[Int]()  # the predicted x after k steps, at index k
     predicted_hist.append(pred.x[0])
     var run = PredictRun()
@@ -377,17 +434,19 @@ def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, 
     var prev_x = List[Int](length=NP, fill=0)
     var prev_z = List[Int](length=NP, fill=0)
     var f = 0
+    var ages = List[Int]()  # per tick: how old client 0's newest snapshot was when it made its input for that tick
     while f < 5000:
+        ages.append(f - max(clients[0].newest, 0))
         # the local player's input for this frame, applied to the predicted sim at once
         if pred.now < T:
             var ins = List[PlayerInput]()
             for p in range(NP):
-                ins.append(coupled_walk(p, pred.now) if p == 0 else PlayerInput(pred.now, p, Int8(vx[p] // MM_PER_STEP), Int8(vz[p] // MM_PER_STEP), 0))
+                ins.append(seen_input(coupled_walk(p, pred.now), ages[pred.now]) if p == 0 else PlayerInput(pred.now, p, Int8(vx[p] // MM_PER_STEP), Int8(vz[p] // MM_PER_STEP), 0))
             pred.step(ins)
             predicted_hist.append(pred.x[0])
         for p in range(NP):
             if clients[p].newest < T:
-                clients[p].submit(coupled_walk(p, f))
+                clients[p].submit(seen_input(coupled_walk(p, f), ages[f]) if p == 0 else coupled_walk(p, f))
         for p in range(NP):
             up[p].send(f, clients[p].outgoing(NP))
         for p in range(NP):
@@ -401,10 +460,12 @@ def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, 
                 clients[p].receive(NP, m)
         # the shown client's newest snapshot, decoded: its x, and the error against the predicted sim at that tick
         var shown = clients[0].newest
+        if shown >= 0 and pred.now - shown > run.worst_ahead:
+            run.worst_ahead = pred.now - shown
         var slot = shown % len(clients[0].have) if shown >= 0 else 0
         var shown_mm = 0
         if shown >= 0 and clients[0].have[slot] == shown:
-            var truth = CoupledSim(NP)
+            var truth = CoupledSim(NP, history)
             truth.load(clients[0].bytes[slot])
             shown_mm = truth.x[0]
             if shown < len(predicted_hist):
@@ -421,7 +482,7 @@ def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, 
             # this client's own inputs up to the current tick. The other players stay on neutral input in the replay.
             if shown > last_recon:
                 var target = pred.now
-                var nt = CoupledSim(NP)
+                var nt = CoupledSim(NP, history)
                 nt.load(clients[0].bytes[slot])
                 if prev_tick >= 0 and shown > prev_tick:
                     var dt = shown - prev_tick
@@ -436,7 +497,7 @@ def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, 
                 for t in range(shown, target):
                     var replay = List[PlayerInput]()
                     for p in range(NP):
-                        replay.append(coupled_walk(p, t) if p == 0 else PlayerInput(t, p, Int8(vx[p] // MM_PER_STEP), Int8(vz[p] // MM_PER_STEP), 0))
+                        replay.append(seen_input(coupled_walk(p, t), ages[t]) if p == 0 else PlayerInput(t, p, Int8(vx[p] // MM_PER_STEP), Int8(vz[p] // MM_PER_STEP), 0))
                     pred.step(replay)
                 last_recon = shown
         run.frames.append(PredictFrame(srv.sim.x[0], pred.x[0], shown_mm))
@@ -451,9 +512,10 @@ def run_predict_coupled_dr(latency: Int, jitter: Int, loss: Real, seed: UInt64, 
     # players are idle from IDLE_FROM on, so the reconciled sim holds their exact state once a snapshot after that arrives.
     var slot_t = T % len(clients[0].have)
     if clients[0].have[slot_t] == T:
-        var truth_t = CoupledSim(NP)
+        var truth_t = CoupledSim(NP, history)
         truth_t.load(clients[0].bytes[slot_t])
         run.p0_equal_at_end = truth_t.x[0] == pred.x[0] and truth_t.z[0] == pred.z[0] and truth_t.now == pred.now
         run.world_equal_at_end = truth_t.hash() == pred.hash()
     run.blocks = srv.sim.blocked
+    run.closest_mm = Int(Float64(srv.sim.closest2) ** 0.5)
     return run^

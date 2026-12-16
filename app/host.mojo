@@ -16,7 +16,7 @@ from app.ao_bake import ao_bake, ao_bvh, ao_rays, ao_from_gpu_hits
 from app.rt_gpu import RtTracer, RtJob, flatten_bvh, rays_to_gpu
 from app.hub_ao import hub_ao_boxes, AO_N, AO_X0, AO_SIZE
 from std.math import sqrt
-from app.net_predict import PredictRun, run_predict_coupled, PREDICT_T, PREDICT_SEED
+from app.net_predict import PredictRun, run_predict_coupled, PREDICT_T, PREDICT_SEED, SEEN_HISTORY
 from app.net_fracture import FractureNetResult, run_fracture_session
 from app.skin_pass import build_palette_root, cpu_skin, palette_to_mats
 from app.skin_gpu import GpuSkinning, SkinJob
@@ -1496,7 +1496,9 @@ def playground_host_netview(app: UInt64, on: Int32, latency: Int32, jitter: Int3
     if latency < 0 or latency > 30 or jitter < 0 or jitter > 10 or loss_permille < 0 or loss_permille > 500:
         return -3
     try:
-        h[].net_run = run_predict_coupled(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), PREDICT_SEED, PREDICT_T)
+        # #147: the server blocks player 0 by the others where its client saw them when it sent the input, as the shots
+        # are judged by what the shooter saw
+        h[].net_run = run_predict_coupled(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), PREDICT_SEED, PREDICT_T, SEEN_HISTORY)
         h[].net_frame = 0
         return 0
     except e:
