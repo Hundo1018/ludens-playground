@@ -9,7 +9,6 @@ from wgpu import (
     WGPUBufferBindingLayout, WGPUSamplerBindingLayout, WGPUTextureBindingLayout, WGPUStorageTextureBindingLayout,
     WGPUBindGroupEntry, WGPUMapMode, WGPUTextureFormat, WGPUTextureUsage,
 )
-from wgpu import null_opaque
 from wgpu import WGPUColor
 
 comptime SHADOW_CS = """
@@ -56,25 +55,25 @@ def main() raises:
     # Layout: texture_depth_2d (sample type Depth = 4, 2D = 2), comparison sampler (Comparison = 4), storage output.
     var entries: List[WGPUBindGroupLayoutEntry] = [
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(0), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(0)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(4), UInt32(2), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(0), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, UInt32(0), UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(0)),
+            WGPUTextureBindingLayout(None, UInt32(4), UInt32(2), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(1), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(4)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(1), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, UInt32(0), UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(4)),
+            WGPUTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(2), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), WGPUBufferBindingType.Storage, UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(0)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(2), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, WGPUBufferBindingType.Storage, UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(0)),
+            WGPUTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
     ]
     var bgl = device.create_bind_group_layout(entries)
@@ -83,9 +82,9 @@ def main() raises:
     var pipeline = device.create_compute_pipeline(shader, "main", pl, "shadow_pipe")
 
     var bg_entries: List[WGPUBindGroupEntry] = [
-        WGPUBindGroupEntry(null_opaque(), UInt32(0), null_opaque(), UInt64(0), UInt64(0), null_opaque(), depth_view2.handle().raw),
-        WGPUBindGroupEntry(null_opaque(), UInt32(1), null_opaque(), UInt64(0), UInt64(0), sampler.handle().raw, null_opaque()),
-        WGPUBindGroupEntry(null_opaque(), UInt32(2), out.handle().raw, UInt64(0), UInt64(8), null_opaque(), null_opaque()),
+        WGPUBindGroupEntry(None, UInt32(0), None, UInt64(0), UInt64(0), None, depth_view2.handle().raw),
+        WGPUBindGroupEntry(None, UInt32(1), None, UInt64(0), UInt64(0), sampler.handle().raw, None),
+        WGPUBindGroupEntry(None, UInt32(2), out.handle().raw, UInt64(0), UInt64(8), None, None),
     ]
     var bg = device.create_bind_group(bgl, bg_entries, "shadow_group")
     # Mojo destroys a value after its last use: keep the view and the sampler alive past the bind group call.
@@ -109,7 +108,7 @@ def main() raises:
     while not request.ready():
         _ = device.poll(True)
     var raw = request.take()
-    var f = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(raw))
+    var f = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(raw))
     var lit = Float64(f[0])
     var dark = Float64(f[1])
     readback.unmap()

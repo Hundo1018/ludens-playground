@@ -11,6 +11,7 @@ Run (after `pixi run build`): see the command in scripts/test_frontier_native.sh
 """
 from std.time import perf_counter_ns
 from app.crowd import CrowdState
+from frontier.world import StaticBox
 from geometry.vec import Real
 
 
@@ -58,7 +59,7 @@ def main() raises:
     print("|---|---:|---:|---:|---:|")
     for n in counts:
         # ECS: both backends are populated by CrowdState; time the live one, then switch and time the other.
-        var crowd = CrowdState(n)
+        var crowd = CrowdState(n, List[StaticBox]())  # no obstacles
         for _ in range(5):
             crowd.step(dt)
         for variant in range(2):

@@ -418,14 +418,15 @@ struct Host(Movable):
                     self._begin(want)
         elif self.track >= 0 and self.track_gain < 1:
             self.track_gain = min(self.track_gain + FADE_PER_FRAME, Float32(1.0))
+        ref now = self.mixer.value()  # `_begin` may have changed the mixer, so `m` is not used past it
         if self.track >= 0 and track_streamed(self.track):
-            m.streams[self.tracks[self.track]].gain = max(self.track_gain, Float32(0.0))
+            now.streams[self.tracks[self.track]].gain = max(self.track_gain, Float32(0.0))
         elif self.track >= 0 and not self.leaving:
             var mask = self.layer_mask_wanted()
             for i in range(LAYER_COUNT):
                 var on = (mask >> i) & 1 == 1
-                if m.music.layer_on[i] != on and m.music.pending_layer[i] != (1 if on else 0):
-                    m.music.request_layer(i, on)
+                if now.music.layer_on[i] != on and now.music.pending_layer[i] != (1 if on else 0):
+                    now.music.request_layer(i, on)
 
     def layer_mask_wanted(self) -> Int:
         return layer_mask(layer_level(self.mode.game.intensity(), self.track))
@@ -661,21 +662,21 @@ struct Host(Movable):
             self.cue_events.append(id)
 
 
-def _host(handle: UInt64) -> Pointer[Host, MutUntrackedOrigin]:
-    return Pointer[Host, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _host(handle: UInt64) -> Pointer[Host, MutUnsafeUntrackedOrigin]:
+    return Pointer[Host, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
-    var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
         out[i] = src[i]
     return out^
 
 
 def _str(ptr: UInt64, length: UInt64) -> String:
-    var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr)), length=Int(length))
-    return String(StringSlice(unsafe_from_utf8=bytes))
+    var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr)), length=Int(length))
+    return String(StringSpan(unsafe_from_utf8=bytes))
 
 
 @export
@@ -778,7 +779,7 @@ def ember_audio_render(app: UInt64, dst: UInt64, frames: Int32) abi("C") -> Int3
     except e:
         print("ember_audio_render:", e)
         return -2
-    var dstp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(dst))
+    var dstp = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(dst))
     for i in range(min(len(h[].mix), Int(frames) * 2)):
         dstp.unsafe_offset(i)[] = h[].mix[i]
     return 0

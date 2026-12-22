@@ -330,13 +330,13 @@ struct Host(Movable):
         return 1 if self.renderer else 0
 
 
-def _host(handle: UInt64) -> Pointer[Host, MutUntrackedOrigin]:
-    return Pointer[Host, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _host(handle: UInt64) -> Pointer[Host, MutUnsafeUntrackedOrigin]:
+    return Pointer[Host, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
-    var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
         out[i] = src[i]
     return out^
@@ -347,9 +347,9 @@ def games_init(selector: UInt64, selector_len: UInt64, game: Int32, width: UInt3
     """Create the host for game `game` (0 delve, 1 hop, 2 bastion, 3 lantern) on the canvas matching `selector`. 0 on
     failure."""
     try:
-        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
+        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
         var p = raw_alloc[Host](1)
-        p.unsafe_write(Host(String(StringSlice(unsafe_from_utf8=bytes)), Int(game), width, height))
+        p.unsafe_write(Host(String(StringSpan(unsafe_from_utf8=bytes)), Int(game), width, height))
         return UInt64(Int(p))
     except e:
         print("games_init:", e)

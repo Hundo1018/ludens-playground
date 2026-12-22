@@ -267,7 +267,7 @@ struct Delve(Movable):
     def _run_until_player(mut self) raises:
         """The energy scheduler: monsters with energy act (lowest index first); when nobody can act, everyone alive gains
         `speed`. Returns when the player can act."""
-        var guard = 0
+        var rounds = 0
         while self.actors[0].energy < ENERGY:
             var acted = False
             for i in range(1, len(self.actors)):
@@ -281,8 +281,8 @@ struct Delve(Movable):
                 for i in range(len(self.actors)):
                     if self.actors[i].hp > 0:
                         self.actors[i].energy += self.actors[i].speed
-            guard += 1
-            if guard > 10000:
+            rounds += 1
+            if rounds > 10000:
                 raise Error("delve: scheduler did not reach the player")
 
     def act(mut self, dx: Int, dy: Int) raises:

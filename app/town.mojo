@@ -123,7 +123,7 @@ struct Town(Movable):
     var mesh: NavMesh
     var crowd: Crowd[Orca]
     var goal: List[Int]  # each resident's corner index
-    var guard: Int  # the guard's agent index (after the residents)
+    var guard_agent: Int  # the guard's agent index (after the residents)
     var guard_goal: Int  # the guard's corner while the player is outside the square
     var tree: BehaviorTree  # D1: shared by every resident
     var bt_states: List[BtState]
@@ -153,9 +153,9 @@ struct Town(Movable):
             if not self.crowd.set_target(self.mesh, agent, corner(g)):
                 raise Error("town: resident " + String(k) + " has no route to corner " + String(g))
         # The guard starts on the street south of the north-west building row, between corners 0 and 3.
-        self.guard = self.crowd.add_agent(self.mesh, Vec3(112.0, 0.0, 128.0, 0.0), GUARD_RADIUS, GUARD_SPEED)
+        self.guard_agent = self.crowd.add_agent(self.mesh, Vec3(112.0, 0.0, 128.0, 0.0), GUARD_RADIUS, GUARD_SPEED)
         self.guard_goal = 0
-        if not self.crowd.set_target(self.mesh, self.guard, corner(0)):
+        if not self.crowd.set_target(self.mesh, self.guard_agent, corner(0)):
             raise Error("town: the guard has no route to corner 0")
         # D1: the residents' tree
         self.tree = BehaviorTree()
@@ -185,7 +185,7 @@ struct Town(Movable):
         self.applied = self.goal.copy()
         # D2: the guard's sight
         self.perception = Perception()
-        _ = self.perception.add_observer(self.crowd.pos[self.guard], Vec3(0.0, 0.0, -1.0, 0.0), 1,
+        _ = self.perception.add_observer(self.crowd.pos[self.guard_agent], Vec3(0.0, 0.0, -1.0, 0.0), 1,
                                          SenseConfig(GUARD_SIGHT_RANGE, GUARD_FOV_DEG, 0.0, GUARD_MEMORY_TICKS, GUARD_EYE))
         _ = self.perception.add_target(Vec3(0.0, 0.0, 0.0, 0.0), 0)
         var aabbs = List[AABB[3]]()
@@ -241,18 +241,18 @@ struct Town(Movable):
                 _ = self.crowd.set_target(self.mesh, k, corner(c))
                 self.applied[k] = c
             self.goal[k] = self.bt.goal[k]
-        var gv = self.crowd.vel[self.guard]
+        var gv = self.crowd.vel[self.guard_agent]
         var sp = (gv[0] * gv[0] + gv[1] * gv[1]) ** Real(0.5)
         if sp > Real(0.1):
             self.guard_fwd = Vec3(gv[0] / sp, 0.0, gv[1] / sp, 0.0)
         self.perception.forget(self.tick)
-        self.guard_sees = self.look(self.crowd.pos[self.guard], self.guard_fwd, player)
+        self.guard_sees = self.look(self.crowd.pos[self.guard_agent], self.guard_fwd, player)
         if self.perception.best_target(0) >= 0 and inside_square(player):
-            _ = self.crowd.set_target(self.mesh, self.guard, player)  # a target off the mesh is refused; the guard keeps its last
+            _ = self.crowd.set_target(self.mesh, self.guard_agent, player)  # a target off the mesh is refused; the guard keeps its last
         else:
-            if self.crowd.arrived[self.guard]:
+            if self.crowd.arrived[self.guard_agent]:
                 self.guard_goal = (self.guard_goal + 1) % 4
-            _ = self.crowd.set_target(self.mesh, self.guard, corner(self.guard_goal))
+            _ = self.crowd.set_target(self.mesh, self.guard_agent, corner(self.guard_goal))
         self.crowd.step(self.mesh, dt)
 
     def watching(self) -> Int:
@@ -272,7 +272,7 @@ struct Town(Movable):
         return n
 
     def guard_distance(self, player: Vec3) -> Real:
-        var g = self.crowd.pos[self.guard]
+        var g = self.crowd.pos[self.guard_agent]
         var dx = g[0] - player[0]  # Vec3 is SIMD: x at 0, z at 2
         var dz = g[2] - player[2]
         return (dx * dx + dz * dz) ** Real(0.5)

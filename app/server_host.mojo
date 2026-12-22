@@ -22,8 +22,8 @@ struct ServerState(Movable):
         self.out = List[UInt8]()
 
 
-def _server(handle: UInt64) -> Pointer[ServerState, MutUntrackedOrigin]:
-    return Pointer[ServerState, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _server(handle: UInt64) -> Pointer[ServerState, MutUnsafeUntrackedOrigin]:
+    return Pointer[ServerState, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 @export
@@ -41,7 +41,7 @@ def playground_server_receive(handle: UInt64, from_node: Int32, ptr: UInt64, len
     """A message from client `from_node`: `length` bytes at `ptr` in this module's memory. 0, or -1 if it was refused."""
     var s = _server(handle)
     var msg = List[UInt8]()
-    var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for k in range(Int(length)):
         msg.append(src[k])
     try:
