@@ -91,7 +91,7 @@ def layer_pcm(z: zipfile.ZipFile, parts: list[str]) -> tuple[bytes, int]:
 
 def ffmpeg(args: list[str], data: bytes) -> None:
     """Run the ffmpeg program of ludens-engine's wasm environment (its pixi.toml pins it) with `data` on stdin."""
-    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], input=data, stderr=subprocess.PIPE)
+    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], check=False, input=data, stderr=subprocess.PIPE)
     if run.returncode:
         sys.exit(f"ember_audio: ffmpeg {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
 
