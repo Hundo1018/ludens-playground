@@ -64,7 +64,7 @@ struct Keeper(Movable):
             section = String("victor")
         elif flags.get(flags.find("met_keeper")) > 0:
             section = String("again")
-        self.st = self.script.graph.start(self.script.start_of(section))
+        self.st = self.script.graph.start(self.script.start_of(section).value())
         self.shown = 0
         self.pick = 0
 

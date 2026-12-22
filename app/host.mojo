@@ -820,18 +820,18 @@ struct Host(Movable):
             var table = PaletteTable(PALETTE_MATRICES)
             table.begin()
             _ = table.add(-1, pal)  # the characters above, at base 0 as before
-            var slot_bases = List[Int]()
+            var slot_bases = List[Optional[Int]]()
             for j in range(len(order)):
                 var k = order[j]
                 if j < NEAR_TIER + MID_TIER:
                     var fr = (Int(self.clock * Float64(c.fps)) + crowd_rows[k].offset) % c.frames
                     var b = table.find(fr)
-                    if b < 0:
+                    if b is None:
                         b = table.add(fr, pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac))
-                    if b < 0:
+                    guard case .some(base) = b else:
                         self.palette_dropped += len(order) - j
                         break
-                    crowd_bases.append(b)
+                    crowd_bases.append(base)
                     crowd_idx.append(k)
                     if j < NEAR_TIER:
                         self.tier_near += 1
@@ -843,14 +843,14 @@ struct Host(Movable):
                         for tf in range(TABLE_FRAMES):
                             var tfr = (now + tf * c.frames // TABLE_FRAMES) % c.frames
                             var tb = table.find(tfr)
-                            if tb < 0:
+                            if tb is None:
                                 tb = table.add(tfr, pose_palette_blend(c, c.clip, Float64(tfr) + crowd_frac))
                             slot_bases.append(tb)
-                        if -1 in slot_bases:
+                        if None in slot_bases:
                             self.palette_dropped += len(order) - j
                             break
                     var slot = ((crowd_rows[k].offset % TABLE_FRAMES) + TABLE_FRAMES) % TABLE_FRAMES
-                    crowd_bases.append(slot_bases[slot])
+                    crowd_bases.append(slot_bases[slot].value())
                     crowd_idx.append(k)
                     self.tier_far += 1
             pal = table.palette.copy()

@@ -167,7 +167,7 @@ def main() raises:
     var keeper = Keeper(k.flags)
     var starts = List[Int]()
     for name in ["first", "again", "victor"]:
-        starts.append(keeper.script.start_of(name))
+        starts.append(keeper.script.start_of(name).value())
     var keys = List[Int]()
     for key in keeper.script.keys:
         keys.append(loc_id(key))
@@ -195,7 +195,7 @@ def main() raises:
 
     # the action map parses, every cue has an audio event, and the mode runs under hitstop
     var controls = Controls.for_game(EmberMode().actions_text())
-    c.ok(controls.actions.index("dash") >= 0 and controls.actions.index("attack") >= 0, "the action map has dash and attack")
+    c.ok(controls.actions.index("dash") is not None and controls.actions.index("attack") is not None, "the action map has dash and attack")
     var events = parse_events(audio_events())
     var names = cue_names()
     var missing = 0

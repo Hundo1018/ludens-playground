@@ -528,7 +528,7 @@ struct Stage(Movable):
                 var dust = _row("dust", 16, 5.0, 8.0, 0.25, 0.7, 28, -0.03, 0.4, 0.05, 0.08, 160)
                 _tint(dust, [0.9, 0.95, 1.3, 0.0], [0.9, 0.95, 1.3, 0.55], [0.8, 0.85, 1.2, 0.0])
                 dust.direction = [0.25, -0.6, 0.75]
-                dust.blend = 1
+                dust.blend = .add
                 _ = self.parts.add(dust^, Float64(wx), Float64(wy + 1.5), Float64(WALL_Z + 0.5), UInt64(4000 + k))
         # the ends of the room
         self.statics.append(_box(-9, 0, -14, top_y, WALL_Z, FRONT_Z, stone, MAT_TRIPLANAR, TEX_BRICK))
@@ -606,7 +606,7 @@ struct Stage(Movable):
         while mx < w:
             var mote = _row("dust", 5, 7.0, 11.0, 0.15, 0.5, 180, 0.02, 0.3, 0.035, 0.05, 60)
             _tint(mote, [1.2, 1.0, 0.8, 0.0], [1.2, 1.0, 0.8, 0.5], [1.0, 0.8, 0.6, 0.0])
-            mote.blend = 1
+            mote.blend = .add
             _ = self.parts.add(mote^, Float64(mx), Float64(room.floor_at(mx) + 4.5), Float64(-5.0 + Real(mi % 3) * 2.6), UInt64(2000 + mi))
             mx += 7
             mi += 1
@@ -683,7 +683,7 @@ struct Stage(Movable):
                 self.squash = Real(-0.3) if hard else Real(-0.16)
                 if hard:
                     self.shake.add(0.16)
-                    _ = self.rumble.trigger(self.rumble.find("land"))
+                    _ = self.rumble.trigger(self.rumble.find("land").value())
                 if giant:  # the seraph falls
                     self.shake.add(0.6)
                     self._push(ev.x, 1.4)
@@ -715,7 +715,7 @@ struct Stage(Movable):
                 self._sound(SND_HIT_HEAVY if heavy else SND_HIT, ev.x, ev.y, 0)
                 self._fx(FX_SPARK, ev.x, ev.y, 26 if heavy else 14, Real(g.facing), 0.35)
                 self._flash(ev.x, ev.y, Real(6) if heavy else Real(4), 0.6, 0.9, 1.0, Real(2.4) if heavy else Real(1.5), 7, Real(2.6) if heavy else Real(1.7))
-                _ = self.rumble.trigger(self.rumble.find("heavy" if heavy else "hit"))
+                _ = self.rumble.trigger(self.rumble.find("heavy" if heavy else "hit").value())
                 if heavy:
                     self.zoom = -0.3
                     self.lens[0] = max(self.lens[0], 0.6)
@@ -748,12 +748,12 @@ struct Stage(Movable):
                 self._fx(FX_FIRE, ev.x, ev.y, 24)
                 self.lens[1] = 1.0
                 self.lens[0] = 1.0
-                _ = self.rumble.trigger(self.rumble.find("hurt"))
+                _ = self.rumble.trigger(self.rumble.find("hurt").value())
             case .die():
                 self.time.slow_motion(1, 4, 90)
                 self._sound(SND_DIE, ev.x, ev.y, 3)
                 self.shake.add(0.8)
-                _ = self.rumble.trigger(self.rumble.find("boom"))
+                _ = self.rumble.trigger(self.rumble.find("boom").value())
             case .alert():
                 self._sound(SND_GROWL, ev.x, ev.y, -4)
                 self._flash(ev.x, ev.y + 0.6, 3, 1.0, 0.3, 0.1, 1.0, 14, 0.9)
@@ -780,7 +780,7 @@ struct Stage(Movable):
                 self._sound(SND_REFLECT, ev.x, ev.y, 0)
                 self._fx(FX_SPARK, ev.x, ev.y, 30, Real(g.facing), 0.2)
                 self._flash(ev.x, ev.y, 8, 0.5, 0.9, 1.0, 3.0, 9, 2.8)
-                _ = self.rumble.trigger(self.rumble.find("hit"))
+                _ = self.rumble.trigger(self.rumble.find("hit").value())
             case .blink():
                 self._sound(SND_BLINK, ev.x, ev.y, -9)
                 self._fx(FX_MAGIC, ev.x, ev.y, 34)
@@ -792,7 +792,7 @@ struct Stage(Movable):
                 self.ember_run += 1
                 self.ember_last = self.ticks
                 self._fx(FX_GOLD, ev.x, ev.y, 6)
-                _ = self.rumble.trigger(self.rumble.find("tap"))
+                _ = self.rumble.trigger(self.rumble.find("tap").value())
             case .clear():
                 self._sound(SND_CLEAR, ev.x, ev.y + 2, 0)
                 self.time.slow_motion(1, 3, 40)
@@ -823,7 +823,7 @@ struct Stage(Movable):
                 self._fx(FX_FIRE, ev.x, ev.y, 90)
                 self._flash(ev.x, ev.y, 16, 1.0, 0.55, 0.2, 4.0, 14, 5.0)
                 self._push(ev.x, 0.9)
-                _ = self.rumble.trigger(self.rumble.find("heavy"))
+                _ = self.rumble.trigger(self.rumble.find("heavy").value())
             case .phase():
                 self._sound(SND_ROAR, ev.x, ev.y, 3)
                 self.time.slow_motion(1, 3, 50)
@@ -831,7 +831,7 @@ struct Stage(Movable):
                 self.crimson = 1.0
                 self.lens[3] = 0.5
                 self._push(ev.x, 1.8)
-                _ = self.rumble.trigger(self.rumble.find("boom"))
+                _ = self.rumble.trigger(self.rumble.find("boom").value())
             case .stagger():
                 self._sound(SND_STAGGER, ev.x, ev.y, 1)
                 self.shake.add(0.4)
@@ -859,7 +859,7 @@ struct Stage(Movable):
                 ring.size_y = 0.25
                 var e = self.vis.spawn2(Spot(Vec3(ev.x, ev.y + 0.15, 0.1, 0)), Life(0, 12))
                 self.vis.set(e, ring)
-                _ = self.rumble.trigger(self.rumble.find("heavy"))
+                _ = self.rumble.trigger(self.rumble.find("heavy").value())
             case .talk():
                 self._sound(SND_TALK, ev.x, ev.y, -4)
 

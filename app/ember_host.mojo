@@ -365,7 +365,7 @@ struct Host(Movable):
             for s in sounds:
                 if s.cue >= 0 and s.cue < len(self.cue_events):
                     var id = self.mixer.value().play_event(self.cue_events[s.cue], Float32(s.x), Float32(s.y), 0.0, Float32(s.gain_db))
-                    if id < 0:
+                    if id is None:
                         self.dropped += 1
                     else:
                         self.played += 1
@@ -652,12 +652,11 @@ struct Host(Movable):
         self.audio()
         ref m = self.mixer.value()
         for ev in parse_events(audio_events()):
-            if m.event_id(ev.name) < 0:
+            if m.event_id(ev.name) is None:
                 _ = m.add_event(ev.copy())
         self.cue_events.clear()
         for name in cue_names():
-            var id = m.event_id(name)
-            if id < 0:
+            guard case .some(id) = m.event_id(name) else:
                 raise Error("ember: no audio event `" + name + "`")
             self.cue_events.append(id)
 
