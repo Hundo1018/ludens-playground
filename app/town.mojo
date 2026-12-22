@@ -18,7 +18,8 @@ from geometry.aabb import AABB
 from geometry.ray import Ray
 from spatial.bvh import BVH
 from ai.blackboard import Blackboard
-from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, SUCCESS, RUNNING
+from std.math import sqrt
+from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, BtStatus
 from ai.perception import Perception, SenseConfig
 
 comptime RESIDENTS = 24
@@ -70,20 +71,20 @@ struct TownBt(BtHost):
         self.last = List[Int](length=n, fill=-1)
         self.transitions = 0
 
-    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> Int:
+    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> BtStatus:
         if self.last[agent] != action:
             self.transitions += 1
             self.last[agent] = action
         if action == ACT_WALK:
             self.cmd[agent] = self.goal[agent]
-            return SUCCESS if self.arrived[agent] else RUNNING
+            return BtStatus.success if self.arrived[agent] else BtStatus.running
         if action == ACT_NEXT:
             self.goal[agent] = (self.goal[agent] + 1) % 4
             self.arrived[agent] = False
             self.cmd[agent] = self.goal[agent]
-            return SUCCESS
+            return BtStatus.success
         self.cmd[agent] = CMD_STOP  # ACT_WATCH
-        return RUNNING
+        return BtStatus.running
 
     def abort(mut self, agent: Int, action: Int, mut bb: Blackboard):
         pass
@@ -210,7 +211,7 @@ struct Town(Movable):
         for i in range(n):
             var a = self.perception.ray_from[i]
             var d = self.perception.ray_to[i] - a
-            var l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) ** Real(0.5)
+            var l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
             var blocked = False
             if l > Real(1e-6):
                 blocked = self.bvh.raycast(Ray[3](a, d / l, l)).hit
@@ -242,7 +243,7 @@ struct Town(Movable):
                 self.applied[k] = c
             self.goal[k] = self.bt.goal[k]
         var gv = self.crowd.vel[self.guard_agent]
-        var sp = (gv[0] * gv[0] + gv[1] * gv[1]) ** Real(0.5)
+        var sp = sqrt(gv[0] * gv[0] + gv[1] * gv[1])
         if sp > Real(0.1):
             self.guard_fwd = Vec3(gv[0] / sp, 0.0, gv[1] / sp, 0.0)
         self.perception.forget(self.tick)
@@ -275,4 +276,4 @@ struct Town(Movable):
         var g = self.crowd.pos[self.guard_agent]
         var dx = g[0] - player[0]  # Vec3 is SIMD: x at 0, z at 2
         var dz = g[2] - player[2]
-        return (dx * dx + dz * dz) ** Real(0.5)
+        return sqrt(dx * dx + dz * dz)

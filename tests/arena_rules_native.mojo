@@ -3,10 +3,7 @@ Native only. `pixi run -e wasm test-game`.
 
 What a person does is an `Intent` per frame, so a test can play the whole game: walk to the spheres along the
 navmesh, stand still and get caught, pause, jump. The checks are the rules of the game and its determinism."""
-from arena.arena import (
-    Arena, DT, STATUS_PLAYING, STATUS_WON, STATUS_LOST, N_ITEMS, MAX_HEALTH, TIME_LIMIT_TICKS,
-    CUE_PICKUP, CUE_HIT, CUE_JUMP, CUE_WIN, CUE_LOSE, CUE_RAIN,
-)
+from arena.arena import Arena, DT, Status, N_ITEMS, MAX_HEALTH, TIME_LIMIT_TICKS, Cue
 from game.intent import Intent
 from geometry.vec import Real, Vec3
 from nav.path import PolyFunnel
@@ -97,13 +94,13 @@ struct Bot:
 def play_bot(mut a: Arena, max_frames: Int) raises -> Int:
     var bot = Bot()
     var n = 0
-    while a.status() == STATUS_PLAYING and n < max_frames:
+    while a.status() == Status.playing and n < max_frames:
         a.update(bot.intent(a), FRAME)
         n += 1
     return n
 
 
-def count_cue(cues: List[Int], cue: Int) -> Int:
+def count_cue(cues: List[Cue], cue: Cue) -> Int:
     var n = 0
     for c in cues:
         if c == cue:
@@ -124,7 +121,7 @@ def main() raises:
     # its input was built with ludens-core's nav.nav_input, whose box sides face outward (the old _nav_box's faced in)
     var area_cm2 = Int(a.mesh.walkable_area() * Real(10000.0) + Real(0.5))
     c.ok(a.mesh.poly_count() == ARENA_POLYS and area_cm2 == ARENA_AREA_CM2, "the arena navmesh: " + String(a.mesh.poly_count()) + " polygons, " + String(area_cm2) + " cm2 (pinned " + String(ARENA_POLYS) + ", " + String(ARENA_AREA_CM2) + ")")
-    c.ok(a.status() == STATUS_PLAYING and a.health() == MAX_HEALTH and a.collected() == 0, "a new game: playing, full health, nothing collected")
+    c.ok(a.status() == Status.playing and a.health() == MAX_HEALTH and a.collected() == 0, "a new game: playing, full health, nothing collected")
     run(a, Intent.idle(), 120)
     var y = a.player_pos()[1]
     c.ok(abs(y - 1.0) < 0.02, "the player settles at the ride height 1.0 m (" + String(y) + ")")
@@ -145,7 +142,7 @@ def main() raises:
         w.update(Intent.idle(), FRAME)
         top = max(top, w.player_pos()[1])
     c.ok(top - jy > 0.8, "a jump lifts the player " + String(top - jy) + " m")
-    c.ok(count_cue(w.take_cues(), CUE_JUMP) == 1, "one jump, one cue (the edge is used once per frame)")
+    c.ok(count_cue(w.take_cues(), Cue.jump) == 1, "one jump, one cue (the edge is used once per frame)")
 
     # --- the chasers come for a player who stands still -------------------------------------------------
     var h = Arena()
@@ -154,7 +151,7 @@ def main() raises:
     var d1 = dist2(h.player_pos(), h.world.state(h.chaser_h[0]).pos)
     c.ok(d1 < d0 - 8.0, "a chaser closes in on a player who stands still: " + String(d0) + " m -> " + String(d1) + " m in 6 s")
     run(h, Intent.idle(), 60 * 40)
-    c.ok(h.status() == STATUS_LOST and h.health() <= 0, "standing still loses: health " + String(h.health()) + " after " + String(h.hits) + " hits")
+    c.ok(h.status() == Status.lost and h.health() <= 0, "standing still loses: health " + String(h.health()) + " after " + String(h.hits) + " hits")
     c.ok(h.hits >= MAX_HEALTH // 25 and h.hits <= MAX_HEALTH // 25, "it takes exactly 4 hits to lose (" + String(h.hits) + ")")
     var gap_ok = len(h.hit_ticks) >= 2
     var min_gap = 1000000
@@ -163,15 +160,15 @@ def main() raises:
     gap_ok = gap_ok and min_gap >= 60
     c.ok(gap_ok, "the immunity effect spaces the hits at least 1 s (60 ticks) apart: shortest gap " + String(min_gap) + " ticks")
     var cues = h.take_cues()
-    c.ok(count_cue(cues, CUE_LOSE) == 1 and count_cue(cues, CUE_HIT) == h.hits, "a hit cue per hit and one lose cue")
+    c.ok(count_cue(cues, Cue.lose) == 1 and count_cue(cues, Cue.hit) == h.hits, "a hit cue per hit and one lose cue")
 
     # --- the clock --------------------------------------------------------------------------------------
     var t = Arena()
     t.chasers_on = False
     run(t, Intent.idle(), TIME_LIMIT_TICKS - 30)
-    c.ok(t.status() == STATUS_PLAYING and t.seconds_left() == 0, "just before the end the game is still on")
+    c.ok(t.status() == Status.playing and t.seconds_left() == 0, "just before the end the game is still on")
     run(t, Intent.idle(), 60)
-    c.ok(t.status() == STATUS_LOST and t.health() == MAX_HEALTH, "time up loses with full health")
+    c.ok(t.status() == Status.lost and t.health() == MAX_HEALTH, "time up loses with full health")
 
     # --- pause ------------------------------------------------------------------------------------------
     var p = Arena()
@@ -189,11 +186,11 @@ def main() raises:
     var g = Arena()
     g.chasers_on = False
     var frames = play_bot(g, 60 * 80)
-    c.ok(g.status() == STATUS_WON, "walking the navmesh to each sphere wins (after " + String(Real(frames) / 60.0) + " s, " + String(g.collected()) + " / " + String(N_ITEMS) + ")")
+    c.ok(g.status() == Status.won, "walking the navmesh to each sphere wins (after " + String(Real(frames) / 60.0) + " s, " + String(g.collected()) + " / " + String(N_ITEMS) + ")")
     c.ok(g.collected() == N_ITEMS and g.score >= 800, "score " + String(g.score) + ": 100 a sphere plus 10 a second left")
     var gcues = g.take_cues()
-    c.ok(count_cue(gcues, CUE_PICKUP) == N_ITEMS and count_cue(gcues, CUE_WIN) == 1, "a cue per sphere and one win cue")
-    c.ok(count_cue(gcues, CUE_RAIN) == 1 and g.sheet.get("rain_on") == 1, "the event sheet rained crates after the 4th sphere (its counter reads " + String(g.sheet.get("collected")) + ": it sees a pickup one tick later)")
+    c.ok(count_cue(gcues, Cue.pickup) == N_ITEMS and count_cue(gcues, Cue.win) == 1, "a cue per sphere and one win cue")
+    c.ok(count_cue(gcues, Cue.rain) == 1 and g.sheet.get("rain_on") == 1, "the event sheet rained crates after the 4th sphere (its counter reads " + String(g.sheet.get("collected")) + ": it sees a pickup one tick later)")
 
     # --- difficulty: the same bot with the chasers and the bar on, over several runs of the same game --------------------
     var wins = 0
@@ -205,10 +202,10 @@ def main() raises:
             d.update(Intent.idle(), FRAME)
         var fr = play_bot(d, 60 * 85)
         total_hits += d.hits
-        if d.status() == STATUS_WON:
+        if d.status() == Status.won:
             wins += 1
             best = max(best, d.score)
-        print("  run", run_no, ": status", d.status(), "collected", d.collected(), "hits", d.hits, "after", Real(fr) / 60.0, "s")
+        print("  run", run_no, ": status", d.status().code(), "collected", d.collected(), "hits", d.hits, "after", Real(fr) / 60.0, "s")
     c.ok(total_hits > 0, "the chasers and the bar do hit a bot that walks past them (" + String(total_hits) + " hits in 3 runs)")
     print("  info: bot wins", wins, "of 3 with chasers on")
 

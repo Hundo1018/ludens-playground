@@ -66,7 +66,7 @@ def main() raises:
     print('stage: registry ok', flush=True)
     var shadow = ShadowPass(device, WGPUTextureFormat.Depth32Float)
     print('stage: shadow init ok', flush=True)
-    shadow.draw(device, items, registry, vp, depth_view^, List[Float32]())
+    shadow.draw(device, items, registry, vp, depth_view, List[Float32]())
 
     print('stage: shadow draw ok', flush=True)
     # Read pass: two texels, the box's centre and an open corner.
@@ -115,8 +115,8 @@ def main() raises:
         _ = device.poll(True)
     var raw = request.take()
     var f = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(raw))
-    var box = Float64(f[0])
-    var open = Float64(f[1])
+    var box = Float64(f[unsafe_offset=0])
+    var open = Float64(f[unsafe_offset=1])
     readback.unmap()
     print("shadow depth: box centre", box, ", open corner", open)
     s.check(box > 0.2 and box < 0.3, "the box centre is at its near face, depth 0.25 (got " + String(box) + ")")

@@ -563,7 +563,7 @@ struct Host(Movable):
         r.post_time = Float32(self.time)
         r.begin(view)
         var sky = DrawItem(1, cam.position, 0.0, 0.0, 0.0, 1.0, v3(150, 150, 150), v3(1, 1, 1), -1, -1, MAT_SKY, 0)
-        r.push(sky^)
+        r.push(sky)
         var items = self.mode.scene()
         self.n_items = len(items)
         for it in items:
@@ -670,7 +670,7 @@ def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
-        out[i] = src[i]
+        out[i] = src[unsafe_offset=i]
     return out^
 
 
@@ -821,7 +821,7 @@ def ember_timing(app: UInt64, which: Int32) abi("C") -> Float64:
 def ember_input(app: UInt64, kind: Int32, key: Int32, action: Int32, mods: Int32, x: Float64, y: Float64) abi("C"):
     var h = _host(app)
     h[].input.process_event(MojoInputEvent(kind, key, action, mods, x, y))
-    h[].input_times.record(kind, key, action, 0.0)
+    _ = h[].input_times.record(kind, key, action, 0.0)
 
 
 @export
@@ -913,7 +913,7 @@ def ember_stat(app: UInt64, which: Int32) abi("C") -> Int64:
     if which == 0:
         return Int64(m.game.room.index)
     if which == 1:
-        return Int64(m.game.phase)
+        return Int64(m.game.phase.code())
     if which == 2:
         return Int64(m.game.hp)
     if which == 3:

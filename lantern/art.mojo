@@ -27,11 +27,16 @@ comptime MIRA_Y: Float64 = -0.55
 comptime LAMP_X: Float64 = -4.06  # the lighthouse lamp in the picture, world units from its centre
 comptime LAMP_Y: Float64 = 0.44
 
-comptime MOOD_MOON = 0
-comptime MOOD_LAMP = 1
-comptime MOOD_NIGHT = 2
-comptime MOOD_DAWN = 3
-comptime MOOD_FOG = 4
+
+enum Mood(Equatable, ImplicitlyCopyable, Writable):
+    """The light of a section."""
+
+    case moon
+    case lamp
+    case night
+    case dawn
+    case fog
+
 
 
 def art_names() -> List[String]:
@@ -63,16 +68,16 @@ def face_of(section: String) -> Int:
     return 0
 
 
-def mood_of(section: String) -> Int:
+def mood_of(section: String) -> Mood:
     if section == "lamp" or section == "help":
-        return MOOD_LAMP
+        return Mood.lamp
     if section == "night":
-        return MOOD_NIGHT
+        return Mood.night
     if section == "dawn" or section == "keeper":
-        return MOOD_DAWN
+        return Mood.dawn
     if section == "fog":
-        return MOOD_FOG
-    return MOOD_MOON
+        return Mood.fog
+    return Mood.moon
 
 
 def section_at(g: Lantern) -> String:
@@ -131,15 +136,15 @@ def draw(g: Lantern, art: LanternArt, mut f: Scene2D):
     if mira_on:
         for fr in [art.skin, art.outline, art.faces[face - 1], art.hair]:
             _ = put(f, MIRA_X, MIRA_Y, L_CHAR, fr, len(f.sprites))
-    if mood == MOOD_MOON:
+    if mood == Mood.moon:
         f.lights.set_ambient(0.92, 0.94, 1.05)
-    elif mood == MOOD_LAMP:
+    elif mood == Mood.lamp:
         f.lights.set_ambient(0.8, 0.82, 0.95)
         f.lights.lights.append(Light2D(LAMP_X, LAMP_Y, 9.0, 1.0, 0.75, 0.35, 0.9))
-    elif mood == MOOD_NIGHT:
+    elif mood == Mood.night:
         f.lights.set_ambient(0.5, 0.52, 0.68)
         f.lights.lights.append(Light2D(LAMP_X, LAMP_Y, 5.0, 1.0, 0.8, 0.4, 0.6))
-    elif mood == MOOD_DAWN:
+    elif mood == Mood.dawn:
         f.lights.set_ambient(1.45, 1.05, 0.9)
         f.lights.lights.append(Light2D(5.5, -0.4, 9.0, 1.0, 0.55, 0.25, 0.9))
     else:

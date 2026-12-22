@@ -45,7 +45,7 @@ def frame_hash(f: Scene2D) -> UInt64:
         h = _mix(h, _q(s.scale_y))
         h = _mix(h, _q(s.angle))
         h = _mix(h, _q(Float64(s.r)) ^ (_q(Float64(s.g)) << 16) ^ (_q(Float64(s.b)) << 32) ^ (_q(Float64(s.a)) << 48))
-        h = _mix(h, UInt64(Int(s.flip_x) + 2 * Int(s.visible) + 4 * s.blend))
+        h = _mix(h, UInt64(Int(s.flip_x) + 2 * Int(s.visible) + 4 * s.blend.code()))
     for l in f.lights.lights:
         h = _mix(h, _q(l.x) ^ (_q(l.y) << 24))
         h = _mix(h, _q(l.radius) ^ (_q(Float64(l.intensity)) << 24))

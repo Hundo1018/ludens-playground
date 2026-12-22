@@ -2,7 +2,7 @@
 
 A cursor moves one cell per press (WASD or the stick), Space builds an archer at the cursor (Space twice on the same
 cell within one second builds a cannon instead of nothing), R restarts. Fixed 1/30 s ticks."""
-from bastion.bastion import Bastion, GW, GH, TICK, ARCHER, CANNON, EXIT_X, EXIT_Y, ENTRY_X, ENTRY_Y
+from bastion.bastion import Bastion, GW, GH, TICK, TowerKind, EXIT_X, EXIT_Y, ENTRY_X, ENTRY_Y
 from game.draw_item import DrawItem
 from game.intent import Intent
 from bastion.art import BastionArt, setup as art_setup, draw as art_draw
@@ -78,8 +78,8 @@ struct BastionMode(GameMode):
                 self.cy = min(GH - 1, max(0, self.cy + (-1 if f > 0 else 1)))
         self.held = moving
         if intent.jump:
-            if not self.game.place(self.cx, self.cy, ARCHER) and self.game.tick_n - self.last_build_tick < 30:
-                _ = self.game.place(self.cx, self.cy, CANNON)
+            if not self.game.place(self.cx, self.cy, TowerKind.archer) and self.game.tick_n - self.last_build_tick < 30:
+                _ = self.game.place(self.cx, self.cy, TowerKind.cannon)
             self.last_build_tick = self.game.tick_n
         self.acc += frame_dt
         while self.acc >= TICK_S - 1e-9:  # a frame of exactly one tick runs one tick
@@ -93,7 +93,7 @@ struct BastionMode(GameMode):
         for p in self.game.path:
             out.append(DrawItem(0, Vec3(p[0], 0.01, p[2], 0), 0, 0, 0, 1, Vec3(0.45, 0.02, 0.45, 0), Vec3(0.5, 0.45, 0.35, 0)))
         for t in self.game.towers:
-            var col = Vec3(0.3, 0.5, 0.9, 0) if t.kind == ARCHER else Vec3(0.6, 0.3, 0.8, 0)
+            var col = Vec3(0.3, 0.5, 0.9, 0) if t.kind == TowerKind.archer else Vec3(0.6, 0.3, 0.8, 0)
             out.append(DrawItem(0, Vec3(Real(t.cell % GW), 0.4, Real(t.cell // GW), 0), 0, 0, 0, 1, Vec3(0.35, 0.4, 0.35, 0), col))
         for e in self.game.enemies:
             if e.alive:

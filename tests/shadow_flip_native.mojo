@@ -55,7 +55,7 @@ def main() raises:
         Float32(0.0), Float32(0.0), Float32(0.5), Float32(1.0),
     ]
     var shadow = ShadowPass(device, WGPUTextureFormat.Depth32Float)
-    shadow.draw(device, items, registry, vp, depth_view^, List[Float32]())
+    shadow.draw(device, items, registry, vp, depth_view, List[Float32]())
     var out = device.create_buffer(UInt64(16), WGPUBufferUsage.STORAGE | WGPUBufferUsage.COPY_SRC, label="flip_out")
     var readback = device.create_buffer(UInt64(16), WGPUBufferUsage.MAP_READ | WGPUBufferUsage.COPY_DST, label="flip_map")
     var entries: List[WGPUBindGroupLayoutEntry] = [
@@ -98,10 +98,10 @@ def main() raises:
         _ = device.poll(True)
     var raw = request.take()
     var f = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(raw))
-    var at = Float64(f[0])
-    var flip_x = Float64(f[1])
-    var flip_y = Float64(f[2])
-    var corner = Float64(f[3])
+    var at = Float64(f[unsafe_offset=0])
+    var flip_x = Float64(f[unsafe_offset=1])
+    var flip_y = Float64(f[unsafe_offset=2])
+    var corner = Float64(f[unsafe_offset=3])
     readback.unmap()
     print("shadow flip: (40,40)", at, " (24,40)", flip_x, " (40,24)", flip_y, " (24,24)", corner)
     s.almost(at, 0.45, "the box's near face is at (40, 40), depth 0.45", tol=1e-3)

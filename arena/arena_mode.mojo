@@ -3,9 +3,9 @@
 It runs on the engine's loop (ludens-engine #126, `game/loop.mojo`): a 60 Hz `tick_dt`, the world keeps the clock
 (`EmbedWorld.ticks_due`, so the accumulator stays in the world's hash), and `step` is `run_frame` over the same calls,
 so a host that still calls `step` once a frame gets exactly the ticks the loop runs."""
-from arena.arena import Arena, DrawItem
+from arena.arena import Arena, DrawItem, Cue
 from arena.hud_layout import build_hud
-from arena.sfx import cue_clip, CUE_COUNT
+from arena.sfx import cue_clip
 from game.intent import Intent
 from game.loop import run_frame
 from game.mode import GameMode
@@ -71,11 +71,11 @@ struct ArenaMode(GameMode):
         return self.arena.cam.copy()
 
     def cues(mut self) -> List[Int]:
-        return self.arena.take_cues()
+        return [cue.code() for cue in self.arena.take_cues()]
 
     def sounds(self, rate: Int) -> List[List[Float32]]:
         var out = List[List[Float32]]()
-        for cue in range(1, CUE_COUNT + 1):
+        for cue in Cue.all():
             out.append(cue_clip(cue, rate))
         return out^
 
@@ -98,7 +98,7 @@ struct ArenaMode(GameMode):
             pass  # a stale handle: the positions read as far as they went
         chasers += "]"
         return (
-            '{"tick":' + String(self.arena.tick) + ',"status":' + String(self.arena.status()) + ',"collected":'
+            '{"tick":' + String(self.arena.tick) + ',"status":' + String(self.arena.flow.flags.get(self.arena.f_status)) + ',"collected":'
             + String(self.arena.collected()) + ',"health":' + String(self.arena.health()) + ',"score":' + String(self.arena.score)
             + ',"hits":' + String(self.arena.hits) + ',"paused":' + ("true" if self.arena.paused() else "false")
             + ',"player":' + player + ',"chasers":' + chasers + ',"hash":"' + String(self.hash()) + '"}'

@@ -25,7 +25,7 @@ from app.assets import Character, parse_character, parse_ltexture, pose_palette,
 from motion_match import build_match, m6_hash, _track as motion_track
 from app.town_motion import TownMotion
 from app.town_blend import TownBlend, LocalPose, palette_between
-from app.debug_view import DEBUG_NONE, DEBUG_FLAT, DEBUG_SKY
+from app.debug_view import DebugView
 from app.foot_ik import foot_ik, Slope
 from app.rag_skin import rag_palette, pose_mat, placement
 from app.rag_fit import fitted_ragdoll_spec
@@ -464,7 +464,7 @@ struct Host(Movable):
             var eye = cam.position
             var sky = DrawItem(1, eye, 0.0, 0.0, 0.0, 1.0, Vec3(Real(SKY_RADIUS), Real(SKY_RADIUS), Real(SKY_RADIUS), Real(0.0)),
                                Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), -1, -1, 3, 0)
-            self.renderer.value().push(sky^)
+            self.renderer.value().push(sky)
         # the scene's mesh items cast shadows: push turns every textured primitive into one (ludens-engine#78), so they are
         # the items it added for the scene that have a mesh
         # the camp banner as one dynamic mesh whose vertices are the cloth's particles (ludens-engine#73)
@@ -532,7 +532,7 @@ struct Host(Movable):
                 if it.pose_id >= 0 and it.mesh_id >= 0:
                     shadow_items.append(it.copy())
             var pal = self.renderer.value().skin_palette.copy()
-            self.shadow.value().draw(self.boot.device(), shadow_items, self.renderer.value().meshes, light, sview^, pal)
+            self.shadow.value().draw(self.boot.device(), shadow_items, self.renderer.value().meshes, light, sview, pal)
         # V0: the building faces' texture layers (scenery taller than the 0.05 m ground tiles), counted for the visual check
         var seen = List[Int]()
         for it in self.renderer.value().items:
@@ -540,7 +540,7 @@ struct Host(Movable):
                 seen.append(it.layer)
         self.wall_layers = len(seen)
         # the visual check's captures (ludens-engine#80): the renderer marks the sky or the colour-only items
-        self.renderer.value().debug_view = DEBUG_SKY if self.skymark else (DEBUG_FLAT if self.flatmark else DEBUG_NONE)
+        self.renderer.value().debug_view = DebugView.sky if self.skymark else (DebugView.flat if self.flatmark else DebugView.none)
         self.renderer.value().draw(self.boot.device(), target, self.width, self.height, self.hud.value())
         self.world = m^
 
@@ -687,7 +687,7 @@ struct Host(Movable):
             else:
                 pclip = self.fox_clips[2].copy()
         var player_base = len(pal) // 16
-        pal.extend((pose_palette_at(pclip, self.clock) if lerp_on else pose_palette(pclip, self.clock))^)
+        pal.extend(pose_palette_at(pclip, self.clock) if lerp_on else pose_palette(pclip, self.clock))
         self.pose_hash = _pose_hash(pal)
         self.drawn[DRAWN_POSE_CHARS] = Float64(self.pose_hash)
         var crowd_lo = len(pal)
@@ -1443,7 +1443,7 @@ def playground_host_asset(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64)
         var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         var bytes = List[UInt8](length=Int(length), fill=0)
         for i in range(Int(length)):
-            bytes[i] = src[i]
+            bytes[i] = src[unsafe_offset=i]
         if kind == 1:
             h[].cesium = parse_character(bytes, 101)  # the CMU walk, retargeted in place (step 6.2)
         elif kind == 2:
@@ -1654,7 +1654,7 @@ def playground_host_client_receive(handle: UInt64, from_node: Int32, ptr: UInt64
     var msg = List[UInt8]()
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for k in range(Int(length)):
-        msg.append(src[k])
+        msg.append(src[unsafe_offset=k])
     try:
         s[].c.receive(Int(from_node), msg)
         return 0
@@ -2003,14 +2003,14 @@ def playground_host_texture_result(app: UInt64) abi("C") -> Float64:
         var p4 = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req4.take()))
         var worst = 0
         for i in range(256 * 256 * 4):
-            var d = Int(p0[i]) - Int(levels[0][i])
+            var d = Int(p0[unsafe_offset=i]) - Int(levels[0][i])
             if d < 0:
                 d = -d
             if d > worst:
                 worst = d
         for y in range(16):
             for x in range(16 * 4):
-                var d = Int(p4[y * 256 + x]) - Int(levels[4][y * 64 + x])
+                var d = Int(p4[unsafe_offset=y * 256 + x]) - Int(levels[4][y * 64 + x])
                 if d < 0:
                     d = -d
                 if d > worst:
@@ -2065,7 +2065,7 @@ def playground_host_c3_result(app: UInt64) abi("C") -> Int64:
         var job = h[].c3_job.take()
         var px = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req.take()))
         var off = (Int(C3_H) // 2) * Int(padded_row_pitch(C3_W)) + (Int(C3_W) // 2) * 4
-        var rgb = Int64(px[off]) << 16 | Int64(px[off + 1]) << 8 | Int64(px[off + 2])
+        var rgb = Int64(px[unsafe_offset=off]) << 16 | Int64(px[unsafe_offset=off + 1]) << 8 | Int64(px[unsafe_offset=off + 2])
         job.cap.unmap()
         return rgb
     except e:

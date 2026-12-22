@@ -42,24 +42,19 @@ from ecs.entity import Entity
 from ecs.commands import CommandBuffer
 from ecs.relations import RelationStore
 from game.draw_item import DrawItem, MAT_COLOR, MAT_TRIPLANAR, MAT_PBR, MAT_SKY
-from game.sprites import Sprite, DrawLayers, BLEND_ADD
+from game.sprites import Sprite, DrawLayers, Blend
 from game.sprite_atlas import SpriteAtlas
 from game.lights2d import Light2D, Lights2D
 from game.particles import ParticleSystem
 from game.particles_table import ParticlesRow, particles_default_table, particles_row
 from game.feel import TimeControl, Rumbler
 from game.camera_shake import CameraShake
-from game.camera2d import Camera2D, ROOM_CUT
-from ember.level import Room, KIND_SHRINE, KIND_COMBAT, KIND_BOSS, FOE_GHOUL, FOE_WIZARD, FOE_SERAPH, RUN_ROOMS
+from game.camera2d import Camera2D, RoomChange
+from ember.level import Room, RoomKind, FoeKind, RUN_ROOMS
 from ember.ember import (
-    Ember, Ev, Place, Health, Foe, Shot, Bit, foe_centre, foe_def, attack_def, TICK,
-    P_FREE, P_ATTACK, P_DASH, P_HURT, P_LAND, P_DEAD, ATK_PALM, ATK_SWEEP, ATK_KICK, ATK_DIVE,
-    PH_PLAY, PH_BOON, PH_TALK, PH_DEAD, PH_WON,
+    Ember, Ev, Place, Health, Foe, Shot, Bit, foe_centre, foe_def, attack_def, TICK, PlayerState, Strike, Phase,
     G_WINDUP, G_LUNGE, G_HURT, G_ALERT, W_CAST, W_OUT, W_IN, W_HURT, S_SWOOP_WIND, S_SWOOP, S_BURST_WIND, S_BURST,
-    S_STAGGER,
-    EV_JUMP, EV_AIR_JUMP, EV_LAND, EV_DASH, EV_SWING, EV_HIT, EV_KILL, EV_HURT, EV_DIE, EV_ALERT, EV_LUNGE, EV_CAST,
-    EV_SHOOT, EV_SHOT_END, EV_REFLECT, EV_BLINK, EV_EMBER, EV_CLEAR, EV_ROOM, EV_BOON, EV_TELEGRAPH, EV_SWOOP, EV_BURST,
-    EV_PHASE, EV_STAGGER, EV_WIN, EV_HEAL, EV_STEP, EV_DIVE_LAND, EV_TALK,
+    S_STAGGER, EVENT_KINDS,
 )
 
 comptime PPU: Float64 = 20.0  # atlas pixels per metre (scripts/ember_art.py)
@@ -391,7 +386,7 @@ struct Stage(Movable):
     var cam: Camera2D
     var aspect: Float64
     var zoom: Float64  # added to HALF_H; a heavy hit pulls it in, it springs back
-    var statics: List[DrawItem]  # the room's boxes, rebuilt on EV_ROOM
+    var statics: List[DrawItem]  # the room's boxes, rebuilt on `What.room`
     var sounds: List[Snd]
     var track: Int
     var lens: SIMD[DType.float32, 4]  # fringe, hurt edge, grey, flash
@@ -445,7 +440,7 @@ struct Stage(Movable):
         self.step_alt = 0
         self.after = 0
         self.room_index = -1
-        self.counts = List[Int](length=EV_TALK + 1, fill=0)
+        self.counts = List[Int](length=EVENT_KINDS + 1, fill=0)  # by `What.code`
         self.rng = Pcg32.seeded(77)
 
     # ---- the room ---------------------------------------------------------------------------------------------------
@@ -485,8 +480,8 @@ struct Stage(Movable):
         self.room_index = room.index
         self.crimson = 0.0
         self.flare = 0.0
-        var boss = room.kind == KIND_BOSS
-        var shrine = room.kind == KIND_SHRINE
+        var boss = room.kind == RoomKind.boss
+        var shrine = room.kind == RoomKind.shrine
         var w = Real(room.width)
         var stone = Vec3(0.62, 0.58, 0.72, 0)
         var dark = Vec3(0.36, 0.33, 0.44, 0)
@@ -615,7 +610,7 @@ struct Stage(Movable):
             _ = self.parts.add(mote^, Float64(mx), Float64(room.floor_at(mx) + 4.5), Float64(-5.0 + Real(mi % 3) * 2.6), UInt64(2000 + mi))
             mx += 7
             mi += 1
-        self.cam.set_room(0.0, -2.0, Float64(w), Float64(room.height), ROOM_CUT)
+        self.cam.set_room(0.0, -2.0, Float64(w), Float64(room.height), RoomChange.cut)
         self.track = TRACK_CALM if shrine else (TRACK_BOSS if boss else (TRACK_FIGHT if room.index < 3 else TRACK_DEEP))
         self.fade = 1.0
 
@@ -669,206 +664,206 @@ struct Stage(Movable):
         self.vis.set(e, look)
 
     def on_event(mut self, ev: Ev, g: Ember) raises:
-        self.counts[ev.kind] += 1
-        var k = ev.kind
-        if k == EV_JUMP:
-            self._sound(SND_JUMP, ev.x, ev.y, -4)
-            self._fx(FX_DUST, ev.x, ev.y + 0.1, 8, 0, 1)
-            self.squash = 0.28
-        elif k == EV_AIR_JUMP:
-            self._sound(SND_AIR_JUMP, ev.x, ev.y, -3)
-            self._fx(FX_SPARK, ev.x, ev.y, 14, 0, -1)
-            self._flash(ev.x, ev.y, 4, 0.4, 0.8, 1.0, 1.2, 8, 1.6)
-            self.squash = 0.3
-        elif k == EV_LAND:
-            var hard = ev.v > 19
-            self._sound(SND_LAND_HARD if hard else SND_LAND, ev.x, ev.y, Real(0) if hard else Real(-3))
-            self._fx(FX_DUST, ev.x - 0.3, ev.y + 0.05, 10 if hard else 5, -1, 0.5)
-            self._fx(FX_DUST, ev.x + 0.3, ev.y + 0.05, 10 if hard else 5, 1, 0.5)
-            self.squash = Real(-0.3) if hard else Real(-0.16)
-            if hard:
-                self.shake.add(0.16)
-                _ = self.rumble.trigger(self.rumble.find("land"))
-            if ev.i == 1:  # the seraph falls
+        self.counts[ev.what.code()] += 1
+        match ev.what:
+            case .jump():
+                self._sound(SND_JUMP, ev.x, ev.y, -4)
+                self._fx(FX_DUST, ev.x, ev.y + 0.1, 8, 0, 1)
+                self.squash = 0.28
+            case .air_jump():
+                self._sound(SND_AIR_JUMP, ev.x, ev.y, -3)
+                self._fx(FX_SPARK, ev.x, ev.y, 14, 0, -1)
+                self._flash(ev.x, ev.y, 4, 0.4, 0.8, 1.0, 1.2, 8, 1.6)
+                self.squash = 0.3
+            case .land(speed, giant):
+                var hard = speed > 19
+                self._sound(SND_LAND_HARD if hard else SND_LAND, ev.x, ev.y, Real(0) if hard else Real(-3))
+                self._fx(FX_DUST, ev.x - 0.3, ev.y + 0.05, 10 if hard else 5, -1, 0.5)
+                self._fx(FX_DUST, ev.x + 0.3, ev.y + 0.05, 10 if hard else 5, 1, 0.5)
+                self.squash = Real(-0.3) if hard else Real(-0.16)
+                if hard:
+                    self.shake.add(0.16)
+                    _ = self.rumble.trigger(self.rumble.find("land"))
+                if giant:  # the seraph falls
+                    self.shake.add(0.6)
+                    self._push(ev.x, 1.4)
+                    self._rubble(ev.x, ev.y + 0.3, 14, 0.5, 0.47, 0.6, 9)
+                    self._sound(SND_CRACK, ev.x, ev.y, 2)
+            case .step():
+                self.step_alt += 1
+                self._sound(SND_STEP, ev.x, ev.y, -14)
+                self._fx(FX_DUST, ev.x, ev.y + 0.05, 2, -Real(g.facing), 0.6)
+            case .dash(dir):
+                self._sound(SND_DASH, ev.x, ev.y, -5)
+                self.after = 5
+                self._fx(FX_DUST, ev.x, ev.y - 0.9, 8, -dir, 0.3)
+                self.zoom = -0.12
+            case .swing(strike):
+                self._sound(SND_SWING, ev.x, ev.y, -7)
+                var a = attack_def(strike)
+                var look = Look(self.art.arc, 0.045 * (a.x1 - a.x0 + 1.4), 0.5, 0.95, 1.0, 0.85, True, L_FX)
+                look.flip = g.facing < 0
+                look.grow = 0.01
+                look.size_y = look.size_x * (Real(0.55) if strike == Strike.sweep else Real(1))
+                look.angle = (Real(0.9) if strike == Strike.kick else (Real(-0.5) if strike == Strike.dive else Real(0))) * Real(g.facing)
+                var e = self.vis.spawn2(Spot(Vec3(ev.x + Real(g.facing) * 1.1, ev.y + (a.y0 + a.y1) * 0.5 - 1.2, 0.3, 0)), Life(0, 9))
+                self.vis.set(e, look)
+            case .hit(strike, dmg):
+                var heavy = strike.heavy() or dmg >= 2
+                self.time.hitstop(attack_def(strike).stop)
+                self.shake.add(Float32(0.3) if heavy else Float32(0.16))
+                self._sound(SND_HIT_HEAVY if heavy else SND_HIT, ev.x, ev.y, 0)
+                self._fx(FX_SPARK, ev.x, ev.y, 26 if heavy else 14, Real(g.facing), 0.35)
+                self._flash(ev.x, ev.y, Real(6) if heavy else Real(4), 0.6, 0.9, 1.0, Real(2.4) if heavy else Real(1.5), 7, Real(2.6) if heavy else Real(1.7))
+                _ = self.rumble.trigger(self.rumble.find("heavy" if heavy else "hit"))
+                if heavy:
+                    self.zoom = -0.3
+                    self.lens[0] = max(self.lens[0], 0.6)
+            case .kill(foe):
+                self.time.hitstop(5)
+                self.shake.add(0.34)
+                self._sound(SND_KILL, ev.x, ev.y, 1)
+                self._fx(FX_ASH, ev.x, ev.y, 60 if foe != FoeKind.seraph else 220, 0, 1)
+                self._flash(ev.x, ev.y, 9, 1.0, 0.55, 0.2, 3.0, 12, 3.4)
+                var burst = Look(self.art.death[0], Real(1.5) if foe != FoeKind.seraph else Real(4.0), 1, 1, 1, 1, False, L_FX)
+                burst.frames = 9
+                burst.per = 3
+                burst.fade = False
+                var e = self.vis.spawn2(Spot(Vec3(ev.x, ev.y, 0.2, 0)), Life(0, 27))
+                self.vis.set(e, burst)
+                if foe == FoeKind.ghoul:
+                    self._rubble(ev.x, ev.y, 7, 0.32, 0.18, 0.2, 7)
+                elif foe == FoeKind.wizard:
+                    self._rubble(ev.x, ev.y, 7, 0.36, 0.1, 0.4, 7)
+                    self._fx(FX_MAGIC, ev.x, ev.y, 40)
+                else:
+                    self._rubble(ev.x, ev.y, 30, 0.8, 0.8, 0.9, 12)
+                    self._push(ev.x, 2.2)
+                self._push(ev.x, 0.35)
+                self.lens[0] = max(self.lens[0], 0.5)
+            case .hurt():
+                self.time.hitstop(8)
                 self.shake.add(0.6)
-                self._push(ev.x, 1.4)
-                self._rubble(ev.x, ev.y + 0.3, 14, 0.5, 0.47, 0.6, 9)
-                self._sound(SND_CRACK, ev.x, ev.y, 2)
-        elif k == EV_STEP:
-            self.step_alt += 1
-            self._sound(SND_STEP, ev.x, ev.y, -14)
-            self._fx(FX_DUST, ev.x, ev.y + 0.05, 2, -Real(g.facing), 0.6)
-        elif k == EV_DASH:
-            self._sound(SND_DASH, ev.x, ev.y, -5)
-            self.after = 5
-            self._fx(FX_DUST, ev.x, ev.y - 0.9, 8, -ev.v, 0.3)
-            self.zoom = -0.12
-        elif k == EV_SWING:
-            self._sound(SND_SWING, ev.x, ev.y, -7)
-            var a = attack_def(ev.i)
-            var look = Look(self.art.arc, 0.045 * (a.x1 - a.x0 + 1.4), 0.5, 0.95, 1.0, 0.85, True, L_FX)
-            look.flip = g.facing < 0
-            look.grow = 0.01
-            look.size_y = look.size_x * (Real(0.55) if ev.i == ATK_SWEEP else Real(1))
-            look.angle = (Real(0.9) if ev.i == ATK_KICK else (Real(-0.5) if ev.i == ATK_DIVE else Real(0))) * Real(g.facing)
-            var e = self.vis.spawn2(Spot(Vec3(ev.x + Real(g.facing) * 1.1, ev.y + (a.y0 + a.y1) * 0.5 - 1.2, 0.3, 0)), Life(0, 9))
-            self.vis.set(e, look)
-        elif k == EV_HIT:
-            var heavy = ev.i >= ATK_KICK or ev.v >= 2
-            self.time.hitstop(attack_def(ev.i).stop)
-            self.shake.add(Float32(0.3) if heavy else Float32(0.16))
-            self._sound(SND_HIT_HEAVY if heavy else SND_HIT, ev.x, ev.y, 0)
-            self._fx(FX_SPARK, ev.x, ev.y, 26 if heavy else 14, Real(g.facing), 0.35)
-            self._flash(ev.x, ev.y, Real(6) if heavy else Real(4), 0.6, 0.9, 1.0, Real(2.4) if heavy else Real(1.5), 7, Real(2.6) if heavy else Real(1.7))
-            _ = self.rumble.trigger(self.rumble.find("heavy" if heavy else "hit"))
-            if heavy:
-                self.zoom = -0.3
-                self.lens[0] = max(self.lens[0], 0.6)
-        elif k == EV_KILL:
-            self.time.hitstop(5)
-            self.shake.add(0.34)
-            self._sound(SND_KILL, ev.x, ev.y, 1)
-            self._fx(FX_ASH, ev.x, ev.y, 60 if ev.i != FOE_SERAPH else 220, 0, 1)
-            self._flash(ev.x, ev.y, 9, 1.0, 0.55, 0.2, 3.0, 12, 3.4)
-            var burst = Look(self.art.death[0], Real(1.5) if ev.i != FOE_SERAPH else Real(4.0), 1, 1, 1, 1, False, L_FX)
-            burst.frames = 9
-            burst.per = 3
-            burst.fade = False
-            var e = self.vis.spawn2(Spot(Vec3(ev.x, ev.y, 0.2, 0)), Life(0, 27))
-            self.vis.set(e, burst)
-            if ev.i == FOE_GHOUL:
-                self._rubble(ev.x, ev.y, 7, 0.32, 0.18, 0.2, 7)
-            elif ev.i == FOE_WIZARD:
-                self._rubble(ev.x, ev.y, 7, 0.36, 0.1, 0.4, 7)
-                self._fx(FX_MAGIC, ev.x, ev.y, 40)
-            else:
-                self._rubble(ev.x, ev.y, 30, 0.8, 0.8, 0.9, 12)
-                self._push(ev.x, 2.2)
-            self._push(ev.x, 0.35)
-            self.lens[0] = max(self.lens[0], 0.5)
-        elif k == EV_HURT:
-            self.time.hitstop(8)
-            self.shake.add(0.6)
-            self._sound(SND_HURT, ev.x, ev.y, 2)
-            self._fx(FX_FIRE, ev.x, ev.y, 24)
-            self.lens[1] = 1.0
-            self.lens[0] = 1.0
-            _ = self.rumble.trigger(self.rumble.find("hurt"))
-        elif k == EV_DIE:
-            self.time.slow_motion(1, 4, 90)
-            self._sound(SND_DIE, ev.x, ev.y, 3)
-            self.shake.add(0.8)
-            _ = self.rumble.trigger(self.rumble.find("boom"))
-        elif k == EV_ALERT:
-            self._sound(SND_GROWL, ev.x, ev.y, -4)
-            self._flash(ev.x, ev.y + 0.6, 3, 1.0, 0.3, 0.1, 1.0, 14, 0.9)
-        elif k == EV_LUNGE:
-            self._sound(SND_LUNGE, ev.x, ev.y, -3)
-            self._fx(FX_DUST, ev.x, ev.y + 0.05, 8, 0, 1)
-        elif k == EV_CAST:
-            self._sound(SND_CAST, ev.x, ev.y, -5)
-            self._fx(FX_MAGIC, ev.x, ev.y + 0.4, 18)
-        elif k == EV_SHOOT:
-            self._sound(SND_SHOOT, ev.x, ev.y, -6)
-            self._flash(ev.x, ev.y, 6, 1.0, 0.5, 0.15, 2.2, 8, 2.0)
-        elif k == EV_SHOT_END:
-            self._sound(SND_FIZZ, ev.x, ev.y, -8)
-            if ev.i == 1:
-                self._fx(FX_FIRE, ev.x, ev.y, 16)
-                self._flash(ev.x, ev.y, 5, 1.0, 0.5, 0.15, 1.6, 8, 1.6)
-            else:
-                self._fx(FX_SPARK, ev.x, ev.y, 16)
-                self._flash(ev.x, ev.y, 5, 0.4, 0.8, 1.0, 1.6, 8, 1.6)
-        elif k == EV_REFLECT:
-            self.time.hitstop(4)
-            self.shake.add(0.25)
-            self._sound(SND_REFLECT, ev.x, ev.y, 0)
-            self._fx(FX_SPARK, ev.x, ev.y, 30, Real(g.facing), 0.2)
-            self._flash(ev.x, ev.y, 8, 0.5, 0.9, 1.0, 3.0, 9, 2.8)
-            _ = self.rumble.trigger(self.rumble.find("hit"))
-        elif k == EV_BLINK:
-            self._sound(SND_BLINK, ev.x, ev.y, -9)
-            self._fx(FX_MAGIC, ev.x, ev.y, 34)
-            self._flash(ev.x, ev.y, 6, 0.7, 0.2, 1.0, 2.0, 12, 2.4)
-        elif k == EV_EMBER:
-            if self.ticks - self.ember_last > 40:
-                self.ember_run = 0
-            self._sound(SND_EMBER + min(self.ember_run, 5), ev.x, ev.y, -8)
-            self.ember_run += 1
-            self.ember_last = self.ticks
-            self._fx(FX_GOLD, ev.x, ev.y, 6)
-            _ = self.rumble.trigger(self.rumble.find("tap"))
-        elif k == EV_CLEAR:
-            self._sound(SND_CLEAR, ev.x, ev.y + 2, 0)
-            self.time.slow_motion(1, 3, 40)
-            self.flare = 1.0
-            self.lens[3] = 0.35
-            self._sound(SND_DOOR, g.room.exit_x, ev.y, -2)
-            self._fx(FX_GOLD, g.room.exit_x, g.room.floor_at(g.room.exit_x) + 1.8, 50)
-        elif k == EV_ROOM:
-            self.dress(g.room)
-            var f = g.pc.feet()
-            self.cam.reset(Float64(f[0]), Float64(f[1]) + 2.5)
-            self._sound(SND_DOOR, ev.x, ev.y, -4)
-        elif k == EV_BOON:
-            self._sound(SND_BOON, ev.x, ev.y, 0)
-            self._fx(FX_GOLD, ev.x, ev.y - 1, 70)
-            self._flash(ev.x, ev.y - 1, 10, 1.0, 0.8, 0.3, 3.0, 20, 4.0)
-            self.lens[3] = 0.25
-        elif k == EV_TELEGRAPH:
-            self._sound(SND_WAIL, ev.x, ev.y, 0)
-            self._flash(ev.x, ev.y, 12, 1.0, Real(0.25) if ev.i == 0 else Real(0.7), 0.2, 3.0, 30, 4.5)
-            self.shake.add(0.12)
-        elif k == EV_SWOOP:
-            self._sound(SND_SWOOP, ev.x, ev.y, 0)
-            self._fx(FX_FIRE, ev.x, ev.y, 30)
-        elif k == EV_BURST:
-            self._sound(SND_BURST, ev.x, ev.y, 1)
-            self.shake.add(0.4)
-            self._fx(FX_FIRE, ev.x, ev.y, 90)
-            self._flash(ev.x, ev.y, 16, 1.0, 0.55, 0.2, 4.0, 14, 5.0)
-            self._push(ev.x, 0.9)
-            _ = self.rumble.trigger(self.rumble.find("heavy"))
-        elif k == EV_PHASE:
-            self._sound(SND_ROAR, ev.x, ev.y, 3)
-            self.time.slow_motion(1, 3, 50)
-            self.shake.add(0.7)
-            self.crimson = 1.0
-            self.lens[3] = 0.5
-            self._push(ev.x, 1.8)
-            _ = self.rumble.trigger(self.rumble.find("boom"))
-        elif k == EV_STAGGER:
-            self._sound(SND_STAGGER, ev.x, ev.y, 1)
-            self.shake.add(0.4)
-            self._fx(FX_SPARK, ev.x, ev.y, 60)
-        elif k == EV_WIN:
-            self._sound(SND_WIN, ev.x, ev.y, 2)
-            self.time.slow_motion(1, 4, 120)
-            self.lens[3] = 0.9
-            self.track = TRACK_END
-            self.flare = 1.0
-        elif k == EV_HEAL:
-            self._sound(SND_HEAL, ev.x, ev.y, -2)
-            self._fx(FX_GOLD, ev.x, ev.y, 30)
-            self._flash(ev.x, ev.y, 6, 0.4, 1.0, 0.5, 2.0, 16, 2.4)
-        elif k == EV_DIVE_LAND:
-            self._sound(SND_CRACK, ev.x, ev.y, 0)
-            self.shake.add(0.42)
-            self._fx(FX_DUST, ev.x - 0.4, ev.y + 0.05, 16, -1, 0.35)
-            self._fx(FX_DUST, ev.x + 0.4, ev.y + 0.05, 16, 1, 0.35)
-            self._rubble(ev.x, ev.y + 0.1, 6, 0.5, 0.47, 0.6, 6)
-            self._push(ev.x, 0.7)
-            self.squash = -0.34
-            var ring = Look(self.art.glow, 0.6, 0.6, 0.9, 1.0, 0.7, True, L_UNDER)
-            ring.grow = 0.5
-            ring.size_y = 0.25
-            var e = self.vis.spawn2(Spot(Vec3(ev.x, ev.y + 0.15, 0.1, 0)), Life(0, 12))
-            self.vis.set(e, ring)
-            _ = self.rumble.trigger(self.rumble.find("heavy"))
-        elif k == EV_TALK:
-            self._sound(SND_TALK, ev.x, ev.y, -4)
+                self._sound(SND_HURT, ev.x, ev.y, 2)
+                self._fx(FX_FIRE, ev.x, ev.y, 24)
+                self.lens[1] = 1.0
+                self.lens[0] = 1.0
+                _ = self.rumble.trigger(self.rumble.find("hurt"))
+            case .die():
+                self.time.slow_motion(1, 4, 90)
+                self._sound(SND_DIE, ev.x, ev.y, 3)
+                self.shake.add(0.8)
+                _ = self.rumble.trigger(self.rumble.find("boom"))
+            case .alert():
+                self._sound(SND_GROWL, ev.x, ev.y, -4)
+                self._flash(ev.x, ev.y + 0.6, 3, 1.0, 0.3, 0.1, 1.0, 14, 0.9)
+            case .lunge():
+                self._sound(SND_LUNGE, ev.x, ev.y, -3)
+                self._fx(FX_DUST, ev.x, ev.y + 0.05, 8, 0, 1)
+            case .cast():
+                self._sound(SND_CAST, ev.x, ev.y, -5)
+                self._fx(FX_MAGIC, ev.x, ev.y + 0.4, 18)
+            case .shoot():
+                self._sound(SND_SHOOT, ev.x, ev.y, -6)
+                self._flash(ev.x, ev.y, 6, 1.0, 0.5, 0.15, 2.2, 8, 2.0)
+            case .shot_end(hostile):
+                self._sound(SND_FIZZ, ev.x, ev.y, -8)
+                if hostile:
+                    self._fx(FX_FIRE, ev.x, ev.y, 16)
+                    self._flash(ev.x, ev.y, 5, 1.0, 0.5, 0.15, 1.6, 8, 1.6)
+                else:
+                    self._fx(FX_SPARK, ev.x, ev.y, 16)
+                    self._flash(ev.x, ev.y, 5, 0.4, 0.8, 1.0, 1.6, 8, 1.6)
+            case .reflect():
+                self.time.hitstop(4)
+                self.shake.add(0.25)
+                self._sound(SND_REFLECT, ev.x, ev.y, 0)
+                self._fx(FX_SPARK, ev.x, ev.y, 30, Real(g.facing), 0.2)
+                self._flash(ev.x, ev.y, 8, 0.5, 0.9, 1.0, 3.0, 9, 2.8)
+                _ = self.rumble.trigger(self.rumble.find("hit"))
+            case .blink():
+                self._sound(SND_BLINK, ev.x, ev.y, -9)
+                self._fx(FX_MAGIC, ev.x, ev.y, 34)
+                self._flash(ev.x, ev.y, 6, 0.7, 0.2, 1.0, 2.0, 12, 2.4)
+            case .ember():
+                if self.ticks - self.ember_last > 40:
+                    self.ember_run = 0
+                self._sound(SND_EMBER + min(self.ember_run, 5), ev.x, ev.y, -8)
+                self.ember_run += 1
+                self.ember_last = self.ticks
+                self._fx(FX_GOLD, ev.x, ev.y, 6)
+                _ = self.rumble.trigger(self.rumble.find("tap"))
+            case .clear():
+                self._sound(SND_CLEAR, ev.x, ev.y + 2, 0)
+                self.time.slow_motion(1, 3, 40)
+                self.flare = 1.0
+                self.lens[3] = 0.35
+                self._sound(SND_DOOR, g.room.exit_x, ev.y, -2)
+                self._fx(FX_GOLD, g.room.exit_x, g.room.floor_at(g.room.exit_x) + 1.8, 50)
+            case .room():
+                self.dress(g.room)
+                var f = g.pc.feet()
+                self.cam.reset(Float64(f[0]), Float64(f[1]) + 2.5)
+                self._sound(SND_DOOR, ev.x, ev.y, -4)
+            case .boon():
+                self._sound(SND_BOON, ev.x, ev.y, 0)
+                self._fx(FX_GOLD, ev.x, ev.y - 1, 70)
+                self._flash(ev.x, ev.y - 1, 10, 1.0, 0.8, 0.3, 3.0, 20, 4.0)
+                self.lens[3] = 0.25
+            case .telegraph(burst):
+                self._sound(SND_WAIL, ev.x, ev.y, 0)
+                self._flash(ev.x, ev.y, 12, 1.0, Real(0.7) if burst else Real(0.25), 0.2, 3.0, 30, 4.5)
+                self.shake.add(0.12)
+            case .swoop():
+                self._sound(SND_SWOOP, ev.x, ev.y, 0)
+                self._fx(FX_FIRE, ev.x, ev.y, 30)
+            case .burst():
+                self._sound(SND_BURST, ev.x, ev.y, 1)
+                self.shake.add(0.4)
+                self._fx(FX_FIRE, ev.x, ev.y, 90)
+                self._flash(ev.x, ev.y, 16, 1.0, 0.55, 0.2, 4.0, 14, 5.0)
+                self._push(ev.x, 0.9)
+                _ = self.rumble.trigger(self.rumble.find("heavy"))
+            case .phase():
+                self._sound(SND_ROAR, ev.x, ev.y, 3)
+                self.time.slow_motion(1, 3, 50)
+                self.shake.add(0.7)
+                self.crimson = 1.0
+                self.lens[3] = 0.5
+                self._push(ev.x, 1.8)
+                _ = self.rumble.trigger(self.rumble.find("boom"))
+            case .stagger():
+                self._sound(SND_STAGGER, ev.x, ev.y, 1)
+                self.shake.add(0.4)
+                self._fx(FX_SPARK, ev.x, ev.y, 60)
+            case .win():
+                self._sound(SND_WIN, ev.x, ev.y, 2)
+                self.time.slow_motion(1, 4, 120)
+                self.lens[3] = 0.9
+                self.track = TRACK_END
+                self.flare = 1.0
+            case .heal():
+                self._sound(SND_HEAL, ev.x, ev.y, -2)
+                self._fx(FX_GOLD, ev.x, ev.y, 30)
+                self._flash(ev.x, ev.y, 6, 0.4, 1.0, 0.5, 2.0, 16, 2.4)
+            case .dive_land():
+                self._sound(SND_CRACK, ev.x, ev.y, 0)
+                self.shake.add(0.42)
+                self._fx(FX_DUST, ev.x - 0.4, ev.y + 0.05, 16, -1, 0.35)
+                self._fx(FX_DUST, ev.x + 0.4, ev.y + 0.05, 16, 1, 0.35)
+                self._rubble(ev.x, ev.y + 0.1, 6, 0.5, 0.47, 0.6, 6)
+                self._push(ev.x, 0.7)
+                self.squash = -0.34
+                var ring = Look(self.art.glow, 0.6, 0.6, 0.9, 1.0, 0.7, True, L_UNDER)
+                ring.grow = 0.5
+                ring.size_y = 0.25
+                var e = self.vis.spawn2(Spot(Vec3(ev.x, ev.y + 0.15, 0.1, 0)), Life(0, 12))
+                self.vis.set(e, ring)
+                _ = self.rumble.trigger(self.rumble.find("heavy"))
+            case .talk():
+                self._sound(SND_TALK, ev.x, ev.y, -4)
 
-    # ---- one real tick ----------------------------------------------------------------------------------------------
+        # ---- one real tick ----------------------------------------------------------------------------------------------
 
     def _move(mut self, room: Room):
         for e in self.vis.query2[Spot, Drift]():
@@ -959,9 +954,9 @@ struct Stage(Movable):
         self.flare *= 0.985
         for i in range(4):
             self.lens[i] = self.lens[i] * 0.9
-        if g.phase == PH_DEAD:
+        if g.phase == Phase.dead:
             self.lens[2] = min(Float32(1), self.lens[2] / 0.9 + 0.02)
-        if g.hp == 1 and g.phase == PH_PLAY:
+        if g.hp == 1 and g.phase == Phase.play:
             self.lens[1] = max(self.lens[1], Float32(0.25) + 0.1 * Float32(sin(Real(self.ticks) * 0.12)))
 
     # ---- what the host draws ----------------------------------------------------------------------------------------
@@ -971,7 +966,7 @@ struct Stage(Movable):
         starts and the dimming behind the end screens (up to 0.6 over 90 ticks)."""
         var out = self.lens
         var dim = Float32(self.fade)
-        if g.phase == PH_DEAD or g.phase == PH_WON:
+        if g.phase == Phase.dead or g.phase == Phase.won:
             dim = max(dim, Float32(0.6) * min(Float32(1), Float32(g.phase_t) / 90))
         if dim > 0.01 and dim > out[3]:
             out[3] = -dim
@@ -1020,7 +1015,7 @@ struct Stage(Movable):
         var out = List[StageLight]()
         for e in g.shots():
             var p = g.ents.get[Place](e).pos
-            var mine = g.ents.get[Shot](e).team == 0
+            var mine = not g.ents.get[Shot](e).hostile
             out.append(StageLight(Vec3(p[0], p[1], 0.3, 0), 5.5, Vec3(0.4, 0.8, 1.0, 0) if mine else Vec3(1.0, 0.5, 0.15, 0), 1.8, False))
         return out^
 
@@ -1057,13 +1052,13 @@ struct Stage(Movable):
             out.append(DrawItem(0, self.vis.get[Spot](e).pos, Float64(q.x), Float64(q.y), Float64(q.z), Float64(q.w), Vec3(c.half, c.half, c.half, 0), Vec3(c.r, c.g, c.b, 0), -1, -1, MAT_COLOR, 0))
         # shadow bodies
         var black = Vec3(0.03, 0.03, 0.04, 0)
-        if g.state != P_DEAD:
+        if g.state != PlayerState.dead:
             var f = g.pc.feet()
             out.append(_box(f[0] - 0.16, f[0] + 0.16, f[1] + 0.05, f[1] + 1.7, -0.12, 0.12, black, MAT_COLOR, 0))
         for e in g.foes():
             var kind = g.ents.get[Foe](e).kind
             var p = g.ents.get[Place](e).pos
-            if kind == FOE_SERAPH:
+            if kind == FoeKind.seraph:
                 out.append(_box(p[0] - 0.5, p[0] + 0.5, p[1] - 1.2, p[1] + 1.0, -0.15, 0.15, black, MAT_COLOR, 0))
             else:
                 out.append(_box(p[0] - 0.16, p[0] + 0.16, p[1] + 0.05, p[1] + 1.6, -0.12, 0.12, black, MAT_COLOR, 0))
@@ -1076,21 +1071,21 @@ struct Stage(Movable):
 
     def monk_frame(self, g: Ember) -> Int:
         var s = g.state
-        if s == P_ATTACK:
-            if g.attack == ATK_PALM:
+        if s == PlayerState.attack:
+            if g.attack == Strike.palm:
                 return self.art.punch[min(g.state_t * 6 // 20, 5)]
-            if g.attack == ATK_SWEEP:
+            if g.attack == Strike.sweep:
                 return self.art.sweep[min(g.state_t * 5 // 22, 4)]
-            if g.attack == ATK_KICK:
+            if g.attack == Strike.kick:
                 return self.art.kick[min(g.state_t * 5 // 30, 4)]
             return self.art.dive[(g.ticks // 4) % 2]
-        if s == P_DASH:
+        if s == PlayerState.dash:
             return self.art.walk[(g.state_t // 2) % 6]
-        if s == P_HURT:
+        if s == PlayerState.hurt:
             return self.art.hurt[0 if g.state_t < 8 else 1]
-        if s == P_LAND:
+        if s == PlayerState.land:
             return self.art.crouch[min(g.state_t // 4, 1)]
-        if s == P_DEAD:
+        if s == PlayerState.dead:
             return self.art.hurt[1]
         if not g.pc.on_ground:
             if g.pc.vel[1] > 0:
@@ -1112,7 +1107,7 @@ struct Stage(Movable):
         out[i].g = g
         out[i].b = b
         out[i].a = a
-        out[i].blend = BLEND_ADD
+        out[i].blend = Blend.add
 
     def sprites(self, g: Ember) raises -> List[Sprite]:
         var out = List[Sprite]()
@@ -1140,19 +1135,19 @@ struct Stage(Movable):
             var f = g.ents.get[Foe](e)
             var p = g.ents.get[Place](e).pos
             var hl = g.ents.get[Health](e)
-            var frame = 0
+            var frame: Int
             var flip = f.facing > 0  # the pack's enemies look left
             var a = Float32(1)
             var sx = Float64(1)
             var red = Float32(0)
-            if f.kind == FOE_GHOUL:
+            if f.kind == FoeKind.ghoul:
                 var rate = 3 if f.state == G_LUNGE else 6
                 frame = self.art.ghoul[(t // rate) % 8]
                 if f.state == G_WINDUP:
                     frame = self.art.ghoul[0]
                     red = Float32(f.t) / 16
                 self._glow(out, p[0] - Real(f.facing) * 0.2, p[1] + 1.7, 2.6, 1.0, 0.45, 0.1, 0.55, L_UNDER)
-            elif f.kind == FOE_WIZARD:
+            elif f.kind == FoeKind.wizard:
                 frame = self.art.wizard_idle[(t // 8) % 5]
                 if f.state == W_CAST:
                     frame = self.art.wizard_fire[min(f.t * 10 // 48, 9)]
@@ -1179,7 +1174,7 @@ struct Stage(Movable):
             out[i].scale_x = sx
             out[i].g = 1 - 0.6 * min(red, Float32(1))
             out[i].b = 1 - 0.6 * min(red, Float32(1))
-            if f.kind == FOE_SERAPH and f.state == S_STAGGER:
+            if f.kind == FoeKind.seraph and f.state == S_STAGGER:
                 out[i].angle = 1.2
                 out[i].r = 0.7
                 out[i].g = 0.7
@@ -1189,12 +1184,12 @@ struct Stage(Movable):
                 for _ in range(2):
                     var j = self._put(out, p[0], p[1], L_FX, frame)
                     out[j].flip_x = flip
-                    out[j].blend = BLEND_ADD
+                    out[j].blend = Blend.add
                     out[j].a = Float32(hl.flash) / 8
         # fireballs and bolts
         for e in g.shots():
             var pl = g.ents.get[Place](e)
-            var mine = g.ents.get[Shot](e).team == 0
+            var mine = not g.ents.get[Shot](e).hostile
             if mine:
                 self._glow(out, pl.pos[0], pl.pos[1], 2.4, 0.3, 0.8, 1.0, 0.9)
                 self._glow(out, pl.pos[0], pl.pos[1], 0.9, 0.9, 1.0, 1.0, 1.0)
@@ -1227,22 +1222,22 @@ struct Stage(Movable):
             out[i].b = lk.b
             out[i].a = alpha
             if lk.add:
-                out[i].blend = BLEND_ADD
+                out[i].blend = Blend.add
         # the monk
-        if not (g.invuln > 0 and g.state != P_HURT and (self.ticks // 3) % 2 == 0):
+        if not (g.invuln > 0 and g.state != PlayerState.hurt and (self.ticks // 3) % 2 == 0):
             var f = g.pc.feet()
             var i = self._put(out, f[0], f[1], L_WORLD, self.monk_frame(g), 2)
             out[i].flip_x = g.facing < 0
             var sq = Float64(self.squash)
             out[i].scale_x = 1.0 - sq * 0.6
             out[i].scale_y = 1.0 + sq
-            if g.state == P_DASH:
+            if g.state == PlayerState.dash:
                 out[i].scale_x = 1.3
                 out[i].scale_y = 0.86
-            if g.state == P_DEAD:
+            if g.state == PlayerState.dead:
                 out[i].angle = 1.4 * Float64(g.facing)
                 out[i].a = max(Float32(0.3), 1 - Float32(g.phase_t) / 120)
-            if g.state == P_ATTACK:
+            if g.state == PlayerState.attack:
                 self._glow(out, f[0] + Real(g.facing) * 1.4, f[1] + 1.3, 3.2, 0.3, 0.8, 1.0, 0.35, L_UNDER)
         # moonlight through each window: three soft beams drawn additively behind the characters, each breathing at its
         # own rate. The wall is 7 m behind the plane, so a window appears nearer the view's centre by D / (D + 7).
@@ -1262,7 +1257,7 @@ struct Stage(Movable):
                 out[i].g = 0.58
                 out[i].b = 1.0
                 out[i].a = Float32(0.24 + 0.08 * sin(ph))
-                out[i].blend = BLEND_ADD
+                out[i].blend = Blend.add
             wn += 1
         # columns between the camera and the stage, dark against the light. The pack's column is 114 x 190 px: 7.1 x
         # 11.9 m at 1.25 (its shaft hides 1.9 m of the stage; the pivot is the frame's centre). The view is 14.4 m tall

@@ -24,9 +24,6 @@ from procedural.noise import perlin2
 from physics2d.tile2d import TileGrid2, TILE_SOLID, TILE_ONE_WAY
 
 comptime RUN_ROOMS = 7
-comptime KIND_SHRINE = 0
-comptime KIND_COMBAT = 1
-comptime KIND_BOSS = 2
 
 comptime ROOM_H = 20
 comptime COMBAT_W = 64
@@ -44,9 +41,21 @@ comptime PURPOSE_BOONS: UInt64 = 5
 comptime PURPOSE_DROPS: UInt64 = 6
 comptime PURPOSE_AI: UInt64 = 7
 
-comptime FOE_GHOUL = 0
-comptime FOE_WIZARD = 1
-comptime FOE_SERAPH = 2
+
+enum RoomKind(Equatable, ImplicitlyCopyable, Writable):
+    """What a room of the run is for."""
+
+    case shrine
+    case combat
+    case boss
+
+
+enum FoeKind(Equatable, ImplicitlyCopyable, Writable):
+    """The enemies of the run."""
+
+    case ghoul
+    case wizard
+    case seraph
 
 
 def sub_seed(run_seed: UInt64, index: Int, purpose: UInt64) -> UInt64:
@@ -55,19 +64,19 @@ def sub_seed(run_seed: UInt64, index: Int, purpose: UInt64) -> UInt64:
     return s.next_u64()
 
 
-def room_kind(index: Int) -> Int:
+def room_kind(index: Int) -> RoomKind:
     if index == 0 or index == 3:
-        return KIND_SHRINE
+        return RoomKind.shrine
     if index >= RUN_ROOMS - 1:
-        return KIND_BOSS
-    return KIND_COMBAT
+        return RoomKind.boss
+    return RoomKind.combat
 
 
 def room_tier(index: Int) -> Int:
     """How hard a combat room is, 1 .. 4: the count of combat rooms up to and including this one."""
     var t = 0
     for i in range(index + 1):
-        if room_kind(i) == KIND_COMBAT:
+        if room_kind(i) == RoomKind.combat:
             t += 1
     return t
 
@@ -81,14 +90,14 @@ struct Platform(Copyable, ImplicitlyCopyable, Movable):
 
 @fieldwise_init
 struct Spot(Copyable, ImplicitlyCopyable, Movable):
-    var foe: Int
+    var foe: FoeKind
     var x: Real
     var y: Real  # the surface the enemy stands on (a seraph: where it hovers)
     var surface: Int  # -1 the floor, else an index into Room.plats
 
 
 struct Room(Copyable, Movable):
-    var kind: Int
+    var kind: RoomKind
     var index: Int
     var seed: UInt64
     var width: Int
@@ -103,7 +112,7 @@ struct Room(Copyable, Movable):
     var exit_x: Real  # the door's centre column; it stands on the floor there
     var keeper_x: Real  # a shrine's keeper; -1 elsewhere
 
-    def __init__(out self, kind: Int, index: Int, seed: UInt64, width: Int) raises:
+    def __init__(out self, kind: RoomKind, index: Int, seed: UInt64, width: Int) raises:
         self.kind = kind
         self.index = index
         self.seed = seed
@@ -150,7 +159,7 @@ struct Room(Copyable, Movable):
 
 
 def _shrine(index: Int, seed: UInt64) raises -> Room:
-    var room = Room(KIND_SHRINE, index, seed, SHRINE_W)
+    var room = Room(RoomKind.shrine, index, seed, SHRINE_W)
     room.keeper_x = 21.5
     room.plats.append(Platform(8, 13, 5))
     room._bake()
@@ -160,11 +169,11 @@ def _shrine(index: Int, seed: UInt64) raises -> Room:
 
 
 def _boss(index: Int, seed: UInt64) raises -> Room:
-    var room = Room(KIND_BOSS, index, seed, BOSS_W)
+    var room = Room(RoomKind.boss, index, seed, BOSS_W)
     room.plats.append(Platform(6, 12, 5))
     room.plats.append(Platform(32, 38, 5))
     room.plats.append(Platform(17, 27, 8))
-    room.spots.append(Spot(FOE_SERAPH, 30.0, 10.0, -1))
+    room.spots.append(Spot(FoeKind.seraph, 30.0, 10.0, -1))
     room._bake()
     var rng = Pcg32.seeded(sub_seed(seed, index, PURPOSE_DECOR))
     room._torches(rng)
@@ -172,7 +181,7 @@ def _boss(index: Int, seed: UInt64) raises -> Room:
 
 
 def _combat(index: Int, seed: UInt64) raises -> Room:
-    var room = Room(KIND_COMBAT, index, seed, COMBAT_W)
+    var room = Room(RoomKind.combat, index, seed, COMBAT_W)
     var w = room.width
     # floor: noise along x, held and stepped
     var fseed = Int(sub_seed(seed, index, PURPOSE_FLOOR) & 0x7FFFFFFF)
@@ -212,12 +221,12 @@ def _combat(index: Int, seed: UInt64) raises -> Room:
     var cand = List[Spot]()
     var c = 16
     while c < w - 9:
-        cand.append(Spot(FOE_GHOUL, Real(c) + 0.5, Real(room.floor[c]), -1))
+        cand.append(Spot(FoeKind.ghoul, Real(c) + 0.5, Real(room.floor[c]), -1))
         c += 4
     for i in range(len(room.plats)):
         var p = room.plats[i]
         if p.x0 >= 14:
-            cand.append(Spot(FOE_WIZARD, Real(p.x0 + p.x1) * 0.5, Real(p.row + 1), i))
+            cand.append(Spot(FoeKind.wizard, Real(p.x0 + p.x1) * 0.5, Real(p.row + 1), i))
     # Fisher-Yates with the room's own generator
     var i = len(cand) - 1
     while i > 0:
@@ -230,11 +239,11 @@ def _combat(index: Int, seed: UInt64) raises -> Room:
         if budget <= 0:
             break
         var foe = s.foe
-        if foe == FOE_GHOUL and tier >= 2 and range_i(erng, 0, 100) < 25:
-            foe = FOE_WIZARD  # a caster on the ground
-        var cost = 2 if foe == FOE_WIZARD else 1
+        if foe == FoeKind.ghoul and tier >= 2 and range_i(erng, 0, 100) < 25:
+            foe = FoeKind.wizard  # a caster on the ground
+        var cost = 2 if foe == FoeKind.wizard else 1
         if cost > budget:
-            foe = FOE_GHOUL
+            foe = FoeKind.ghoul
             cost = 1
             if s.surface >= 0:
                 continue  # ghouls patrol the floor only
@@ -248,9 +257,9 @@ def _combat(index: Int, seed: UInt64) raises -> Room:
 
 def make_room(run_seed: UInt64, index: Int) raises -> Room:
     var kind = room_kind(index)
-    if kind == KIND_SHRINE:
+    if kind == RoomKind.shrine:
         return _shrine(index, run_seed)
-    if kind == KIND_BOSS:
+    if kind == RoomKind.boss:
         return _boss(index, run_seed)
     return _combat(index, run_seed)
 
@@ -293,7 +302,7 @@ def unreachable(room: Room) -> Int:
                         changed = True
     var bad = 0
     for s in room.spots:
-        if s.foe == FOE_SERAPH:
+        if s.foe == FoeKind.seraph:
             continue
         if s.surface < 0:
             if not col[Int(s.x)]:

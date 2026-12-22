@@ -3,7 +3,7 @@ streaming and the culling are doing, and what the frame cost. The numbers are `F
 page publishes for the automated check. No device here."""
 from frontier.world import (
     Frontier, zone_name, GOAL_COUNT, STAT_GOALS, STAT_CELLS_LOADED, STAT_CELLS_TOTAL, STAT_BODIES_LIVE, STAT_BODIES_TOTAL, STAT_DRAWN, STAT_CULLED,
-    STAT_LOADS, STAT_UNLOADS, STAT_ZONE,
+    STAT_LOADS, STAT_UNLOADS,
 )
 from arena.hud_layout import dot_scale, PANEL, WHITE, GOLD, GREEN, RED
 from ui.draw import DrawList
@@ -18,7 +18,7 @@ def build_frontier_hud(f: Frontier, width: Float32, height: Float32, frame_ms: F
     var s = dot_scale(height)
     var pad = 4.0 * s
     var lines = List[String]()
-    lines.append("ZONE " + zone_name(f.stat(STAT_ZONE)))
+    lines.append("ZONE " + zone_name(f.zone()))
     lines.append("GOAL " + String(f.stat(STAT_GOALS)) + "/" + String(GOAL_COUNT))
     if f.debug:
         lines.append("CELLS " + String(f.stat(STAT_CELLS_LOADED)) + "/" + String(f.stat(STAT_CELLS_TOTAL)))

@@ -175,9 +175,9 @@ def _pack(p: LocalPose, joints: Int, mut out: List[Float32]):
 
 
 def palette_between(a: LocalPose, b: LocalPose, u: Float64, c: Character) raises -> List[Float32]:
-    """ludens-playground #146: the skinning palette of the pose `u` of the way from a to b (the town's shown pose at the
+    """The skinning palette of the pose `u` of the way from a to b (the town's shown pose at the
     tick before and at the latest tick), blended by ludens-engine's blended_locals (translation and scale lerped,
-    rotation nlerped along the shorter arc) as if a and b were two frames of a clip."""
+    rotation nlerped along the shorter arc; ludens-playground #146) as if a and b were two frames of a clip."""
     var two = List[Float32]()
     _pack(a, c.joint_count, two)
     _pack(b, c.joint_count, two)

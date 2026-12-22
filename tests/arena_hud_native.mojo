@@ -1,6 +1,6 @@
 """The HUD layout (game/hud_layout.mojo): what is on screen while playing, paused, won and lost, and that it follows the
 window size. Native only: `pixi run -e wasm test-game`."""
-from arena.arena import Arena, STATUS_WON, STATUS_LOST, TIME_LIMIT_TICKS
+from arena.arena import Arena, Status, TIME_LIMIT_TICKS
 from arena.hud_layout import build_hud, dot_scale
 from game.intent import Intent
 
@@ -42,7 +42,7 @@ def main() raises:
     for _ in range(TIME_LIMIT_TICKS + 5):
         t.update(Intent.idle(), FRAME)
     var lost = build_hud(t, 1280, 720)
-    c.ok(t.status() == STATUS_LOST and lost.count() > play.count() + 20, "game over shows a banner")
+    c.ok(t.status() == Status.lost and lost.count() > play.count() + 20, "game over shows a banner")
     c.ok(lost.hash() != paused.hash(), "game over and paused look different")
 
     c.ok(dot_scale(720) == 3 and dot_scale(1440) == 7 and dot_scale(100) == 2, "dot size follows the window height: 720 -> " + String(dot_scale(720)))

@@ -105,8 +105,8 @@ def main() raises:
     hop_art.setup(fh)
     var walked = False
     var jumped = False
-    var flipped = False
-    for t in range(700):
+    var flipped: Bool
+    for _ in range(700):
         var b = h.bot()
         h.tick(b[0], b[1], b[2])
         hop_art.draw(h, ha, fh)

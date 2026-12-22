@@ -4,9 +4,8 @@ Native only. `pixi run -e wasm test-game`.
 Checks streaming (cells and bodies enter and leave the scene as the player moves, and a body comes back where it
 was left), frustum culling (nothing visible is dropped, and something is), and determinism."""
 from frontier.world import (
-    Frontier, zone_of, zone_name, ZONE_HUB, ZONE_QUARRY, ZONE_CAMP, ZONE_TOWN, ZONE_TRAINING,
-    STAT_CELLS_LOADED, STAT_CELLS_TOTAL, STAT_BODIES_LIVE, STAT_BODIES_TOTAL, STAT_DRAWN, STAT_CULLED,
-    STAT_LOADS, STAT_UNLOADS, STAT_ZONE, LOAD_R, CELL,
+    Frontier, zone_of, zone_name, Zone, STAT_CELLS_LOADED, STAT_CELLS_TOTAL, STAT_BODIES_LIVE, STAT_BODIES_TOTAL,
+    STAT_DRAWN, STAT_CULLED, STAT_LOADS, STAT_UNLOADS, STAT_ZONE, LOAD_R, CELL,
 )
 from embed.world import pack_body
 from game.intent import Intent
@@ -43,9 +42,9 @@ def main() raises:
     var c = Check()
 
     # zones
-    c.ok(zone_of(0, 0) == ZONE_HUB and zone_of(100, -100) == ZONE_QUARRY and zone_of(-100, -100) == ZONE_CAMP
-         and zone_of(100, 100) == ZONE_TOWN and zone_of(-100, 100) == ZONE_TRAINING, "the hub and the four quadrants")
-    c.ok(zone_name(ZONE_TOWN) == "TOWN", "zones have names")
+    c.ok(zone_of(0, 0) == Zone.hub and zone_of(100, -100) == Zone.quarry and zone_of(-100, -100) == Zone.camp
+         and zone_of(100, 100) == Zone.town and zone_of(-100, 100) == Zone.training, "the hub and the four quadrants")
+    c.ok(zone_name(Zone.town) == "TOWN", "zones have names")
 
     # at the start only the neighbourhood is in the scene
     var f = Frontier()
@@ -57,7 +56,7 @@ def main() raises:
     c.ok(total_cells == 256 and total_bodies > 1500, "256 cells, more than 1500 props in the whole map (" + String(total_bodies) + ")")
     c.ok(cells0 > 4 and cells0 < 40, "a few cells are loaded at the start (" + String(cells0) + ")")
     c.ok(live0 > 0 and live0 * 5 < total_bodies, "less than a fifth of the props are in the scene (" + String(live0) + ")")
-    c.ok(f.stat(STAT_ZONE) == ZONE_HUB, "the player starts in the hub")
+    c.ok(f.stat(STAT_ZONE) == Zone.hub.code(), "the player starts in the hub")
 
     # every loaded cell is within reach, every cell within reach is loaded
     var p = f.player_pos()
@@ -81,7 +80,7 @@ def main() raises:
     var q = f.player_pos()
     print("  after 20 s: at", q[0], q[2], " cells", f.stat(STAT_CELLS_LOADED), " live", f.stat(STAT_BODIES_LIVE), " loads", f.loads, " unloads", f.unloads)
     c.ok(q[0] > 60 and q[2] < -60, "20 s of walking took the player far (" + String(q[0]) + ", " + String(q[2]) + ")")
-    c.ok(f.stat(STAT_ZONE) == ZONE_QUARRY, "into the quarry")
+    c.ok(f.stat(STAT_ZONE) == Zone.quarry.code(), "into the quarry")
     c.ok(f.stat(STAT_UNLOADS) > 5 and f.stat(STAT_LOADS) > cells0 + 5, "cells were unloaded behind and loaded ahead")
     c.ok(f.stat(STAT_CELLS_LOADED) < 40, "the number of loaded cells stays bounded (" + String(f.stat(STAT_CELLS_LOADED)) + ")")
     c.ok(max_live * 4 < total_bodies, "the scene never held a quarter of the props (peak " + String(max_live) + ")")
@@ -99,7 +98,7 @@ def main() raises:
         var here = f.player_pos()
         f.teleport(-200.0, 200.0)
         c.ok(not f.part.live[pick], "after leaving, the prop is out of the scene")
-        c.ok(f.stat(STAT_ZONE) == ZONE_TRAINING, "the far corner is the training zone")
+        c.ok(f.stat(STAT_ZONE) == Zone.training.code(), "the far corner is the training zone")
         run(f, Intent.idle(), 30)
         f.teleport(here[0], here[2])
         c.ok(f.part.live[pick], "after coming back, it is in the scene again")

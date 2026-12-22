@@ -2,7 +2,7 @@
 
 Score, spheres, time and a health bar in the corner; a banner when the game is won, lost or paused; the controls along the
 bottom. No device here: `app/hud.mojo` turns the list into triangles."""
-from arena.arena import Arena, STATUS_PLAYING, STATUS_WON, STATUS_LOST, N_ITEMS, MAX_HEALTH
+from arena.arena import Arena, Status, N_ITEMS, MAX_HEALTH
 from ui.draw import Color, DrawList
 from ui.font import draw_text, text_width
 from ui.geom import Rect
@@ -54,11 +54,11 @@ def build_hud(a: Arena, width: Float32, height: Float32) raises -> DrawList:
     var title = String()
     var sub = String()
     var tc = WHITE
-    if a.status() == STATUS_WON:
+    if a.status() == Status.won:
         title = "YOU WIN"
         sub = "SCORE " + String(a.score) + "   PRESS R TO PLAY AGAIN"
         tc = GOLD
-    elif a.status() == STATUS_LOST:
+    elif a.status() == Status.lost:
         title = "GAME OVER"
         sub = ("TIME IS UP" if a.health() > 0 else "CAUGHT") + "   PRESS R TO TRY AGAIN"
         tc = RED

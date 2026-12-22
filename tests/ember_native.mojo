@@ -8,7 +8,7 @@ from game.controls import Controls
 from game.dialogue_check import check_dialogue
 from game.intent import Intent
 from ember.level import make_room, unreachable, RUN_ROOMS, RISE
-from ember.ember import Ember, Pad, TICK, JUMP_H, JUMP_T, P_DASH, PH_TALK, PH_PLAY, EV_HIT, EV_KILL, EV_ROOM, Foe, Shot, Bit
+from ember.ember import Ember, Pad, TICK, JUMP_H, JUMP_T, PlayerState, Phase, What, Foe, Shot, Bit
 from ember.bot import Bot
 from ember.keeper import Keeper
 from ember.mode import EmberMode, wrap, clip_utf8
@@ -43,10 +43,9 @@ def _bits(x: Int) -> Int:
 def main() raises:
     var c = Check()
     var g = Ember(7)
-    var y0 = g.pc.pos[1]
     for _ in range(30):
         g.tick(Pad.idle())
-    y0 = g.pc.pos[1]
+    var y0 = g.pc.pos[1]
     var top = y0
     var apex_t = 0
     var pad = Pad.idle()
@@ -74,7 +73,7 @@ def main() raises:
     var dp = Pad.idle()
     dp.dash = True
     d.tick(dp)
-    c.ok(d.state == P_DASH, "a dash starts on the press")
+    c.ok(d.state == PlayerState.dash, "a dash starts on the press")
     var hp0 = d.hp
     d._hurt(1, d.pc.pos[0] + 1)
     c.ok(d.hp == hp0, "no damage during a dash")
@@ -101,14 +100,14 @@ def main() raises:
     var level_changes = 0
     var last_level = -1
     var bad_level = 0
-    for t in range(3600):
+    for _ in range(3600):
         run.tick(bot.step(run))
         var lv = run.intensity()
         if lv < 0 or lv > 3:
             bad_level += 1
         else:
             level_ticks[lv] += 1
-        if run.phase == PH_PLAY and run.alive_foes() == 0 and lv != 0:
+        if run.phase == Phase.play and run.alive_foes() == 0 and lv != 0:
             bad_level += 1
         if run.engaged_foes() > run.alive_foes():
             bad_level += 1
@@ -116,11 +115,11 @@ def main() raises:
             level_changes += 1
             last_level = lv
         for ev in run.take_events():
-            if ev.kind == EV_HIT:
+            if case .hit(_, _) = ev.what:
                 hits += 1
-            if ev.kind == EV_KILL:
+            if case .kill(_) = ev.what:
                 kills += 1
-            if ev.kind == EV_ROOM:
+            if ev.what == What.room():
                 rooms += 1
                 if run.room.index == 2:
                     saved = run.save()
@@ -151,7 +150,7 @@ def main() raises:
     # the same seed and inputs give the same run
     var bot2 = Bot()
     var run2 = Ember(42)
-    for t in range(3600):
+    for _ in range(3600):
         run2.tick(bot2.step(run2))
     c.ok(run2.hash() == run.hash(), "the run is deterministic")
     # a save made at a room's door loads to that room with the same health, boons and embers

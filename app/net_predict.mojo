@@ -171,8 +171,8 @@ def coupled_walk(p: Int, t: Int) -> PlayerInput:
     both paths. Below IDLE_FROM only; then no input."""
     if t >= IDLE_FROM:
         return PlayerInput.neutral(t, p)
-    var mx = 0
-    var mz = 0
+    var mx: Int
+    var mz: Int
     if p == 0:
         mx = 4 if (t % 40) < 30 else -4
         mz = ((t // 20) % 3 - 1) * 2

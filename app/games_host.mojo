@@ -41,10 +41,29 @@ from std.time import perf_counter_ns
 
 comptime Renderer = SceneRendererOf[SpritePass]
 
-comptime GAME_DELVE = 0
-comptime GAME_HOP = 1
-comptime GAME_BASTION = 2
-comptime GAME_LANTERN = 3
+
+union Game(Movable):
+    """The game the page runs; the page names it by number (`games_init`)."""
+
+    case delve(DelveMode)
+    case hop(HopMode)
+    case bastion(BastionMode)
+    case lantern(LanternMode)
+
+    @staticmethod
+    def start(number: Int) raises -> Self:
+        match number:
+            case 0:
+                return Self.delve(DelveMode())
+            case 1:
+                return Self.hop(HopMode())
+            case 2:
+                return Self.bastion(BastionMode())
+            case 3:
+                return Self.lantern(LanternMode())
+            case _:
+                raise Error(String("games: no game ", number))
+
 
 comptime KEY_SPACE: Int32 = 32
 comptime KEY_ENTER: Int32 = 257
@@ -80,11 +99,7 @@ struct Host(Movable):
     var width: UInt32
     var height: UInt32
     var configured: Bool
-    var game: Int
-    var delve: Optional[DelveMode]
-    var hop: Optional[HopMode]
-    var bastion: Optional[BastionMode]
-    var lantern: Optional[LanternMode]
+    var game: Game
     var view2d: Scene2D  # what GameMode.scene2d fills; handed to the sprite pass with take_scene2d
     var last_hash: UInt64  # frame_hash, sprite and light counts of the last scene handed over (before the swap)
     var last_sprites: Int
@@ -114,27 +129,13 @@ struct Host(Movable):
         self.width = width
         self.height = height
         self.configured = False
-        self.game = game
-        self.delve = None
-        self.hop = None
-        self.bastion = None
-        self.lantern = None
+        self.game = Game.start(game)
         self.view2d = Scene2D()
         self.last_hash = 0
         self.last_sprites = 0
         self.last_lights = 0
-        if game == GAME_DELVE:
-            self.delve = DelveMode()
-        elif game == GAME_HOP:
-            self.hop = HopMode()
-        elif game == GAME_BASTION:
-            self.bastion = BastionMode()
-        elif game == GAME_LANTERN:
-            self.lantern = LanternMode()
-        else:
-            raise Error("games: no game " + String(game))
         self.atlas = None
-        self.atlas_nearest = game == GAME_DELVE  # pixel art: whole texels; the others are drawn smooth
+        self.atlas_nearest = game == 0  # pixel art: whole texels; the others are drawn smooth
         self.input = InputState()
         self.renderer = None
         self.hud = None
@@ -158,11 +159,7 @@ struct Host(Movable):
         self.width = move.width
         self.height = move.height
         self.configured = move.configured
-        self.game = move.game
-        self.delve = move.delve^
-        self.hop = move.hop^
-        self.bastion = move.bastion^
-        self.lantern = move.lantern^
+        self.game = move.game^
         self.view2d = move.view2d^
         self.last_hash = move.last_hash
         self.last_sprites = move.last_sprites
@@ -187,38 +184,41 @@ struct Host(Movable):
         self.pending = move.pending
 
     def bind(mut self, var atlas: SpriteAtlas) raises:
-        if self.delve:
-            self.delve.value().bind_art(atlas)
-        elif self.hop:
-            self.hop.value().bind_art(atlas)
-        elif self.bastion:
-            self.bastion.value().bind_art(atlas)
-        else:
-            self.lantern.value().bind_art(atlas)
+        match self.game:
+            case .delve(ref g):
+                g.bind_art(atlas)
+            case .hop(ref g):
+                g.bind_art(atlas)
+            case .bastion(ref g):
+                g.bind_art(atlas)
+            case .lantern(ref g):
+                g.bind_art(atlas)
         self.atlas = atlas^
         self.renderer = None  # made again with the atlas uploaded
 
     def step(mut self, intent: Intent, dt: Float64) raises:
-        if self.delve:
-            self.delve.value().step(intent, dt)
-        elif self.hop:
-            self.hop.value().step(intent, dt)
-        elif self.bastion:
-            self.bastion.value().step(intent, dt)
-        else:
-            self.lantern.value().step(intent, dt)
+        match self.game:
+            case .delve(ref g):
+                g.step(intent, dt)
+            case .hop(ref g):
+                g.step(intent, dt)
+            case .bastion(ref g):
+                g.step(intent, dt)
+            case .lantern(ref g):
+                g.step(intent, dt)
 
     def draw2d(mut self) raises:
         """GameMode.scene2d of the running game into `view2d` (ludens-engine game/scene2d.mojo)."""
         self.view2d.begin_frame()
-        if self.delve:
-            self.delve.value().scene2d(self.view2d)
-        elif self.hop:
-            self.hop.value().scene2d(self.view2d)
-        elif self.bastion:
-            self.bastion.value().scene2d(self.view2d)
-        else:
-            self.lantern.value().scene2d(self.view2d)
+        match self.game:
+            case .delve(ref g):
+                g.scene2d(self.view2d)
+            case .hop(ref g):
+                g.scene2d(self.view2d)
+            case .bastion(ref g):
+                g.scene2d(self.view2d)
+            case .lantern(ref g):
+                g.scene2d(self.view2d)
         self.last_hash = frame_hash(self.view2d)
         self.last_sprites = len(self.view2d.sprites)
         self.last_lights = len(self.view2d.lights.lights)
@@ -228,22 +228,26 @@ struct Host(Movable):
             return DrawList()
         var w = Float32(self.width)
         var h = Float32(self.height)
-        if self.delve:
-            return self.delve.value().hud(w, h, self.frame_ms)
-        if self.hop:
-            return self.hop.value().hud(w, h, self.frame_ms)
-        if self.bastion:
-            return self.bastion.value().hud(w, h, self.frame_ms)
-        return self.lantern.value().hud(w, h, self.frame_ms)
+        match self.game:
+            case .delve(ref g):
+                return g.hud(w, h, self.frame_ms)
+            case .hop(ref g):
+                return g.hud(w, h, self.frame_ms)
+            case .bastion(ref g):
+                return g.hud(w, h, self.frame_ms)
+            case .lantern(ref g):
+                return g.hud(w, h, self.frame_ms)
 
     def game_hash(self) -> UInt64:
-        if self.delve:
-            return self.delve.value().hash()
-        if self.hop:
-            return self.hop.value().hash()
-        if self.bastion:
-            return self.bastion.value().hash()
-        return self.lantern.value().hash()
+        match self.game:
+            case .delve(ref g):
+                return g.hash()
+            case .hop(ref g):
+                return g.hash()
+            case .bastion(ref g):
+                return g.hash()
+            case .lantern(ref g):
+                return g.hash()
 
     def frame(mut self, dt: Float64) raises -> Int32:
         """0 while the GPU or the atlas is not ready, 1 once a frame was drawn."""
@@ -338,7 +342,7 @@ def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
-        out[i] = src[i]
+        out[i] = src[unsafe_offset=i]
     return out^
 
 

@@ -238,7 +238,7 @@ struct Host(Movable):
         r.set_lights(device, lights)
         r.begin(view)
         var sky = DrawItem(1, cam.position, 0.0, 0.0, 0.0, 1.0, v3(180, 180, 180), v3(1, 1, 1), -1, -1, MAT_SKY, 0)
-        r.push(sky^)
+        r.push(sky)
         for it in self.scene.items():
             r.push(it.copy())
         # the scene's particle system is swapped into the pass for the draw and back out after it
@@ -381,7 +381,7 @@ def showcase_load_font(app: UInt64, ptr: UInt64, length: UInt64) abi("C") -> Int
         var bytes = List[UInt8](length=Int(length), fill=0)
         var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         for i in range(Int(length)):
-            bytes[i] = src[i]
+            bytes[i] = src[unsafe_offset=i]
         _ = SdfFont(bytes.copy())  # parse here so a bad file is reported to the page
         h[].font = bytes^
         h[].hud = None  # made again with the atlas on the next frame

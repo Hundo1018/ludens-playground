@@ -16,17 +16,17 @@ What the engine does here, so the sample covers it and a reader can find the cal
 
 Determinism: the same `Intent` per frame gives the same `hash()`. The camera is outside the hashed state. The player's
 direction uses the camera yaw, so a script that keeps the yaw at 0 reproduces exactly (`tests/arena.mojo`)."""
-from ai.blackboard import Blackboard, CMP_TRUE
-from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, RUNNING
+from ai.blackboard import Blackboard, Cmp
+from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, BtStatus
 from ai.steering import seek
 from embed.world import EmbedWorld, pack_body
 from game.eventsheet import Sheet
 from game.intent import Intent
 from gameplay.camera_rig import SpringArm
 from gameplay.checkpoint import GameFlow
-from gameplay.flow import FLAG_INT, TICK_ALL
+from gameplay.flow import FlagKind, TICK_ALL
 from gameplay.phys_character import DynamicCharacter
-from gameplay.rules import Rules, Actor, EffectDef, KIND_DURATION, OP_ADD, STACK_REFRESH
+from gameplay.rules import Rules, Actor, EffectDef, EffectKind, ModOp, Stacking
 from geometry.quat import Quat
 from geometry.trig import sin, cos
 from geometry.vec import Real, Vec3
@@ -43,9 +43,35 @@ from game.draw_item import DrawItem, MAT_COLOR, MAT_UV, MAT_TRIPLANAR, MAT_SKY  
 comptime DT: Real = 1.0 / 60.0
 comptime G = Vec3(0.0, -9.81, 0.0, 0.0)
 
-comptime STATUS_PLAYING = 0
-comptime STATUS_WON = 1
-comptime STATUS_LOST = 2
+
+enum Status(Equatable, ImplicitlyCopyable, Writable):
+    """How the round stands. `code` is the number in the `status` flag, so in the hash and in saves."""
+
+    case playing
+    case won
+    case lost
+
+    def code(self) -> Int:
+        match self:
+            case .playing:
+                return 0
+            case .won:
+                return 1
+            case .lost:
+                return 2
+
+    @staticmethod
+    def from_code(code: Int) raises -> Self:
+        match code:
+            case 0:
+                return .playing
+            case 1:
+                return .won
+            case 2:
+                return .lost
+            case _:
+                raise Error(String("arena: no status ", code))
+
 
 comptime FLOW_PLAY = 0
 comptime FLOW_PAUSE = 1
@@ -74,13 +100,45 @@ comptime SIGHT_MASK: UInt32 = 3
 
 comptime TAG_HURT: UInt64 = 1
 
-# sound cues, one per thing that happened this frame (`Arena.take_cues`)
-comptime CUE_PICKUP = 1
-comptime CUE_HIT = 2
-comptime CUE_JUMP = 3
-comptime CUE_WIN = 4
-comptime CUE_LOSE = 5
-comptime CUE_RAIN = 6
+
+enum Cue(Equatable, ImplicitlyCopyable, Writable):
+    """A sound, one per thing that happened this frame (`Arena.take_cues`). `code` (1 ..) is the number the event
+    sheet's `do sound N` and the shell's clip list use."""
+
+    case pickup
+    case hit
+    case jump
+    case win
+    case lose
+    case rain
+
+    def code(self) -> Int:
+        match self:
+            case .pickup:
+                return 1
+            case .hit:
+                return 2
+            case .jump:
+                return 3
+            case .win:
+                return 4
+            case .lose:
+                return 5
+            case .rain:
+                return 6
+
+    @staticmethod
+    def all() -> List[Self]:
+        """Every cue in the order of `code`."""
+        return [Self.pickup, Self.hit, Self.jump, Self.win, Self.lose, Self.rain]
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        for cue in Self.all():
+            if cue.code() == code:
+                return cue
+        return None
+
 
 comptime FNV_OFFSET = UInt64(0xCBF29CE484222325)
 comptime FNV_PRIME = UInt64(0x100000001B3)
@@ -131,13 +189,13 @@ struct ChaserHost(BtHost):
             self.wish.append(Vec3(0.0, 0.0, 0.0, 0.0))
         self.player = Vec3(0.0, 0.0, 0.0, 0.0)
 
-    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> Int:
+    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> BtStatus:
         # action 0: the player is in sight, run straight at them; 1: follow the path; 2: wander along a path
         var to = self.player if action == 0 else self.target[agent]
         var speed: Real = 4.2 if action == 0 else 3.4
         var w = seek(self.pos[agent], self.vel[agent], to, speed) + self.vel[agent]
         self.wish[agent] = Vec3(w[0], 0.0, w[2], 0.0)
-        return RUNNING
+        return BtStatus.running
 
     def abort(mut self, agent: Int, action: Int, mut bb: Blackboard):
         pass
@@ -203,7 +261,7 @@ struct Arena(Movable):
     var score: Int
     var bar_omega: Real
     var pickup_pulse: Bool
-    var cues: List[Int]
+    var cues: List[Cue]
     var hits: Int
     var hit_ticks: List[Int]  # the tick of every hit the player took
     var chasers_on: Bool  # False freezes the chasers: a test or a practice mode
@@ -239,7 +297,7 @@ struct Arena(Movable):
         self.score = 0
         self.bar_omega = BAR_OMEGA
         self.pickup_pulse = False
-        self.cues = List[Int]()
+        self.cues = List[Cue]()
         self.hits = 0
         self.hit_ticks = List[Int]()
         self.chasers_on = True
@@ -367,11 +425,11 @@ struct Arena(Movable):
         var sel = self.tree.selector(reactive=True)
         var see = self.tree.sequence(reactive=True)
         self.tree.add_child(sel, see)
-        self.tree.add_child(see, self.tree.condition(0, CMP_TRUE))
+        self.tree.add_child(see, self.tree.condition(0, Cmp.is_true))
         self.tree.add_child(see, self.tree.action(0))
         var hunt = self.tree.sequence(reactive=True)
         self.tree.add_child(sel, hunt)
-        self.tree.add_child(hunt, self.tree.condition(1, CMP_TRUE))
+        self.tree.add_child(hunt, self.tree.condition(1, Cmp.is_true))
         self.tree.add_child(hunt, self.tree.action(1))
         self.tree.add_child(sel, self.tree.action(2))
         self.tree.set_root(sel)
@@ -395,7 +453,7 @@ struct Arena(Movable):
 
         # rules: 100 health, and a one-second effect that grants the "hurt" tag and blocks itself while it lasts
         self.hurt_effect = self.rules.define(
-            EffectDef(KIND_DURATION, 60, 0, 0, OP_ADD, 0, TAG_HURT, TAG_HURT, STACK_REFRESH, 1)
+            EffectDef(EffectKind.lasting(60), 0, ModOp.add, 0, TAG_HURT, TAG_HURT, Stacking.refresh())
         )
         var a = Actor(1, 1)
         a.attrs.set_base(0, MAX_HEALTH)
@@ -403,8 +461,8 @@ struct Arena(Movable):
 
         # flow: the play state under any pause, and the two flags that go into the hash
         self.flow.stack.push(FLOW_PLAY, TICK_ALL)
-        self.f_status = self.flow.flags.declare("status", FLAG_INT, STATUS_PLAYING)
-        self.f_collected = self.flow.flags.declare("collected", FLAG_INT, 0)
+        self.f_status = self.flow.flags.declare("status", FlagKind.int, Status.playing.code())
+        self.f_collected = self.flow.flags.declare("collected", FlagKind.int, 0)
 
         # timers: the clock, the faster bar, and the chasers' path refresh
         _ = self.heap.schedule(TIME_LIMIT_TICKS, TIMER_TIME_UP)
@@ -415,8 +473,8 @@ struct Arena(Movable):
 
     # ----------------------------------------------------------------------------------------------- reading
 
-    def status(self) -> Int:
-        return self.flow.flags.get(self.f_status)
+    def status(self) raises -> Status:
+        return Status.from_code(self.flow.flags.get(self.f_status))
 
     def paused(self) -> Bool:
         return self.flow.stack.top() == FLOW_PAUSE
@@ -438,7 +496,7 @@ struct Arena(Movable):
         """World hash, then the game's own state: tick, status, collected, health, score and the flags."""
         var h = self.world.hash()
         h = _mix(h, UInt64(self.tick))
-        h = _mix(h, UInt64(self.status()))
+        h = _mix(h, UInt64(self.flow.flags.get(self.f_status)))
         h = _mix(h, UInt64(self.collected()))
         h = _mix(h, UInt64(self.health()))
         h = _mix(h, UInt64(self.score))
@@ -448,7 +506,7 @@ struct Arena(Movable):
             h = _mix(h, UInt64(b))
         return h
 
-    def take_cues(mut self) -> List[Int]:
+    def take_cues(mut self) -> List[Cue]:
         var out = self.cues.copy()
         self.cues.clear()
         return out^
@@ -505,7 +563,7 @@ struct Arena(Movable):
         frame: no ticks run and the world's clock does not move; the camera is already updated."""
         self.yaw -= intent.look_dx * 0.006
         self.pitch = min(Real(1.2), max(Real(0.1), self.pitch + intent.look_dy * 0.004))
-        if intent.pause and self.status() == STATUS_PLAYING:
+        if intent.pause and self.status() == Status.playing:
             if self.paused():
                 _ = self.flow.stack.pop()
             else:
@@ -525,19 +583,19 @@ struct Arena(Movable):
 
     def _tick(mut self, intent: Intent, jump: Bool) raises:
         self.tick += 1
-        var playing = self.status() == STATUS_PLAYING
+        var playing = self.status() == Status.playing
 
         # timers
         var fired = List[TimerFire]()
         self.heap.advance(1, fired)
         for f in fired:
             if f.id == TIMER_TIME_UP and playing:
-                self._end(STATUS_LOST)
+                self._end(Status.lost)
             elif f.id == TIMER_FAST:
                 self.bar_omega = BAR_OMEGA_FAST
             elif f.id == TIMER_REPATH:
                 self._repath()
-        playing = self.status() == STATUS_PLAYING
+        playing = self.status() == Status.playing
 
         # the player
         var wish = Vec3(0.0, 0.0, 0.0, 0.0)
@@ -552,7 +610,7 @@ struct Arena(Movable):
         self.player.update(self.world.scene, wish, DT, G)
         if playing and jump and self.player.on_ground:
             self.world.apply_impulse(self.player_h, Vec3(0.0, JUMP_IMPULSE, 0.0, 0.0))
-            self.cues.append(CUE_JUMP)
+            self.cues.append(Cue.jump)
 
         # the chasers
         self._think()
@@ -567,8 +625,9 @@ struct Arena(Movable):
         self.sheet.set_input("pickup", self.pickup_pulse)
         self.pickup_pulse = False
         self.sheet.step(self.world)
-        for cue in self.sheet.take_sounds():  # the sheet's `do sound N`: N is one of the CUE_ numbers
-            self.cues.append(cue)
+        for n in self.sheet.take_sounds():  # the sheet's `do sound N`: N is a `Cue.code`
+            if case .some(cue) = Cue.from_code(n):
+                self.cues.append(cue)
         self.world.physics_tick()
         self.rules.step(self.actors)
 
@@ -576,7 +635,7 @@ struct Arena(Movable):
             self._pickups()
             self._damage()
             if self.actors[0].dead:
-                self._end(STATUS_LOST)
+                self._end(Status.lost)
 
     def _think(mut self) raises:
         """Fill each chaser's blackboard (can it see the player, is there somewhere to hunt) and tick its tree."""
@@ -637,10 +696,10 @@ struct Arena(Movable):
                 self.flow.flags.set(self.f_collected, self.flow.flags.get(self.f_collected) + 1)
                 self.score += 100
                 self.pickup_pulse = True
-                self.cues.append(CUE_PICKUP)
+                self.cues.append(Cue.pickup)
         if self.collected() >= N_ITEMS:
             self.score += self.seconds_left() * 10
-            self._end(STATUS_WON)
+            self._end(Status.won)
 
     def _hurt(mut self, source: Int, from_pos: Vec3) raises:
         """A hit: blocked while the immunity effect runs, otherwise 25 health and a shove away from the source."""
@@ -648,7 +707,7 @@ struct Arena(Movable):
             _ = self.rules.damage(self.actors[0], 0, HIT_DAMAGE, 0)
             self.hits += 1
             self.hit_ticks.append(self.tick)
-            self.cues.append(CUE_HIT)
+            self.cues.append(Cue.hit)
             var pp = self.world.state(self.player_h).pos
             var away = pp - from_pos
             away = Vec3(away[0], 0.0, away[2], 0.0)
@@ -668,6 +727,6 @@ struct Arena(Movable):
                 if self.world.touching(self.player_h, h):
                     self._hurt(30, self.world.state(h).pos)
 
-    def _end(mut self, status: Int) raises:
-        self.flow.flags.set(self.f_status, status)
-        self.cues.append(CUE_WIN if status == STATUS_WON else CUE_LOSE)
+    def _end(mut self, status: Status) raises:
+        self.flow.flags.set(self.f_status, status.code())
+        self.cues.append(Cue.win if status == Status.won else Cue.lose)
