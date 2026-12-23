@@ -390,7 +390,7 @@ struct EmberMode(GameMode):
         return (
             '{"seed":' + String(self.seed) + ',"rules_ticks":' + String(self.rules_ticks)
             + ',"real_ticks":' + String(self.real_ticks) + ',"room":' + String(self.game.room.index)
-            + ',"phase":' + String(self.game.phase) + ',"hp":' + String(self.game.hp)
+            + ',"phase":' + String(self.game.phase.code()) + ',"hp":' + String(self.game.hp)
             + ',"embers":' + String(self.game.embers) + ',"kills":' + String(self.game.kills)
             + ',"feet":[' + String(Float64(f[0])) + "," + String(Float64(f[1])) + "]"
             + ',"attract":' + ("true" if self.attract else "false") + ',"hash":"' + String(self.hash()) + '"}'
