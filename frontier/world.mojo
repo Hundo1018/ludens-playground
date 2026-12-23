@@ -17,7 +17,7 @@ What the engine does here:
 
 Determinism: the same `Intent` per frame gives the same `hash()`. Streaming runs on tick numbers, not on time."""
 from embed.world import EmbedWorld, pack_body
-from embed.ragdoll import EmbedRagdoll, RagdollSpec, RAG_SPHERE
+from embed.ragdoll import EmbedRagdoll, RagdollShape, RagdollSpec
 from game.draw_item import DrawItem
 from game.intent import Intent
 from gameplay.camera_rig import SpringArm
@@ -705,7 +705,7 @@ struct Frontier(Movable):
         for i in range(len(self.rag.bodies) if self.rag_boxes else 0):
             var rs = self.world.state(self.rag.bodies[i])
             var half = self.rag_spec.half[i]
-            out.append(tex(DrawItem(1 if self.rag_spec.kind[i] == RAG_SPHERE else 0, rs.pos, Float64(rs.rot.x), Float64(rs.rot.y), Float64(rs.rot.z), Float64(rs.rot.w),
+            out.append(tex(DrawItem(1 if self.rag_spec.kind[i] == RagdollShape.sphere else 0, rs.pos, Float64(rs.rot.x), Float64(rs.rot.y), Float64(rs.rot.z), Float64(rs.rot.w),
                                 half, Vec3(1.0, 0.45, 0.4, 0.0)), LAYER_HESSIAN))
         if self.culling:
             var kept = List[DrawItem]()

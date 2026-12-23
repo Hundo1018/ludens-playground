@@ -39,7 +39,8 @@ from geometry.vec import Real, Vec2, Vec3
 from geometry.trig import sin, cos
 from scheduler.rng import Pcg32, range_i
 from physics2d.shape2d import Poly2, len2
-from physics2d.world2d import World2, BodyId2, MOTION_DYNAMIC
+from physics2d.motion import Motion
+from physics2d.world2d import World2, BodyId2
 from physics2d.distance2d import distance
 from physics2d.query2d import raycast
 from gameplay.character2d import Character2, CharConfig2
@@ -1089,7 +1090,7 @@ struct Ember(Movable):
         (linear damping 0.6), so they scatter about a metre and come to rest in under a second."""
         var count = n + (n // 2 if self.boons[Boon.magnet.code()] > 0 else 0)
         for _ in range(count):
-            var b = self.w.add_circle(at, 0.16, MOTION_DYNAMIC, 0.5)
+            var b = self.w.add_circle(at, 0.16, Motion.dynamic, 0.5)
             self.w.set_filter(b, CAT_EMBER, 0)
             self.w.set_restitution(b, 0.45)
             self.w.set_friction(b, 0.8)
