@@ -220,6 +220,7 @@ def main() raises:
         peak_vis = max(peak_vis, m.stage.vis.entity_count())
         peak_parts = max(peak_parts, m.stage.parts.live_total)
     print("native ember mode rules", m.rules_ticks, "of", m.real_ticks, "real; sounds", sounds, "rumbles", rumbles, "stage entities", peak_vis, "particles", peak_parts)
+    c.ok(m.state().find(',"phase":' + String(m.game.phase.code()) + ',"hp":') is not None, "state() prints the phase as its number")
     print("native ember hash", m.hash())
     c.ok(m.rules_ticks < m.real_ticks and m.rules_ticks > 1500, "hitstop and slow motion hold back some rules ticks")
     c.ok(sounds > 60 and rumbles > 5, "the stage asks for sounds and rumble")
