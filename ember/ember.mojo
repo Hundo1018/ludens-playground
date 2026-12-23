@@ -55,7 +55,6 @@ from ecs.sparse_backend import SparseSetBackend
 from ecs.component import ComponentType
 from ecs.entity import Entity
 from ecs.commands import CommandBuffer
-from ecs.relations import RelationStore
 from ember.level import (
     Room, make_room, sub_seed, room_kind, room_tier, RUN_ROOMS, RoomKind, FoeKind, PURPOSE_BOONS, PURPOSE_DROPS,
     PURPOSE_AI,
@@ -639,7 +638,6 @@ struct Ember(Movable):
     # the room
     var ents: World[Store]  # enemies, fireballs, embers
     var cmd: CommandBuffer  # despawns wait here for the end of the tick
-    var rels: RelationStore
     var chars: List[Character2]  # the ghouls' bodies, by Foe.ch
     var senses: Perception
     var ghoul_sm: StateMachine
@@ -689,7 +687,6 @@ struct Ember(Movable):
         self.fall_speed = 0
         self.ents = World[Store]()
         self.cmd = CommandBuffer()
-        self.rels = RelationStore()
         self.chars = List[Character2]()
         self.senses = Perception()
         self.ghoul_sm = ghoul_machine()
@@ -1469,7 +1466,7 @@ struct Ember(Movable):
 
     def _sync(mut self) raises:
         """The end of a tick: what the systems marked dead leaves the world."""
-        self.cmd.apply(self.ents, self.rels)
+        self.cmd.apply(self.ents)
 
     # ---- the run -------------------------------------------------------------------------------------------------
 
