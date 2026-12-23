@@ -7,12 +7,12 @@
 # last 30 ticks than over the 60 ticks of the break (the delta snapshots carry the change).
 from harness.runner import Suite
 from geometry.vec import Real
-from app.net_fracture import run_fracture_session, FractureSim, NC
+from app.net_fracture import run_fracture_session, SESSION_TICKS
 
 
 def main() raises:
     var s = Suite("net_fracture_native")
-    var T = 240
+    var T = SESSION_TICKS
     for k in range(2):
         var latency = 4
         var jitter = 0 if k == 0 else 3

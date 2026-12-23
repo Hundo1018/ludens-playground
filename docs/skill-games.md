@@ -169,4 +169,3 @@ on a GPU is not measured here.
 | `Mixer` has no limiter on the master: 40 voices at once peaked at 1.49. The host applies a soft knee | ludens-engine #324 |
 | `GameMode.hud` has no text metrics, so `game.rich_text`'s typewriter and wrapping cannot be used from a mode; Ember wraps by counting CJK characters as two columns | ludens-engine #216 |
 | The router's game-feel rows send hit stop to core `gameplay.combat.HitStop`; the engine's `game.feel.TimeControl` (hitstop and slow motion in one clock) is not listed | ludens-engine #325 |
-| ludens-engine pins a ludens-core without `physics2d` and `gameplay.character2d`; this repo pins core 8d51000 for them | ludens-engine #326 |

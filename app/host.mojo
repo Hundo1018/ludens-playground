@@ -17,7 +17,7 @@ from app.rt_gpu import RtTracer, RtJob, flatten_bvh, rays_to_gpu
 from app.hub_ao import hub_ao_boxes, AO_N, AO_X0, AO_SIZE
 from std.math import sqrt
 from app.net_predict import PredictRun, run_predict_coupled, PREDICT_T, PREDICT_SEED, SEEN_HISTORY
-from app.net_fracture import FractureNetResult, run_fracture_session
+from app.net_fracture import FractureNetResult, SESSION_TICKS, run_fracture_session
 from app.skin_pass import build_palette_root, cpu_skin, palette_to_mats
 from app.skin_gpu import GpuSkinning, SkinJob
 from app.skin_pass import CpuSkinning, Skinning
@@ -1537,7 +1537,7 @@ def playground_host_fracture_net(app: UInt64, latency: Int32, jitter: Int32, los
     if latency < 0 or latency > 30 or jitter < 0 or jitter > 10 or loss_permille < 0 or loss_permille > 500:
         return -3
     try:
-        var r = run_fracture_session(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), UInt64(1234), 240)
+        var r = run_fracture_session(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), UInt64(1234), SESSION_TICKS)
         var ok = r.all_at_T and r.hashes_equal and r.settled
         _host(app)[].fracnet = r^
         return 1 if ok else 0
