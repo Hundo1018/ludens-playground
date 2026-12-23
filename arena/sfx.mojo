@@ -65,7 +65,6 @@ struct Sfx(Movable):
         for i in range(VOICES):
             if self.voices[i].cue < 0:
                 pick = i
-                oldest = -2
                 break
             if self.voices[i].age > oldest:
                 oldest = self.voices[i].age
@@ -83,41 +82,42 @@ struct Sfx(Movable):
                 n += 1
         return n
 
-    def _sample(self, mut v: Voice) -> Float64:
-        var t = Float64(v.age) / self.rate
+    @staticmethod
+    def _sample(rate: Float64, mut v: Voice) -> Float64:
+        var t = Float64(v.age) / rate
         var len = cue_seconds(v.cue)
         var env = 1.0 - t / len  # linear fade to silence
         var s = 0.0
         if v.cue == CUE_PICKUP:
             var f = 880.0 if t < 0.08 else 1320.0
-            v.phase += f / self.rate
+            v.phase += f / rate
             s = _square(v.phase) * 0.5
         elif v.cue == CUE_JUMP:
             var f = 300.0 + 300.0 * (t / len)
-            v.phase += f / self.rate
+            v.phase += f / rate
             s = sin(v.phase * TAU) * 0.8
         elif v.cue == CUE_HIT:
             v.noise = v.noise * 1664525 + 1013904223
             var n = Float64(Int(v.noise >> 16) & 0xFFFF) / 32768.0 - 1.0
-            v.phase += 110.0 / self.rate
+            v.phase += 110.0 / rate
             s = n * 0.6 + sin(v.phase * TAU) * 0.6
         elif v.cue == CUE_RAIN:
             v.noise = v.noise * 1664525 + 1013904223
             var n = Float64(Int(v.noise >> 16) & 0xFFFF) / 32768.0 - 1.0
-            v.phase += 70.0 / self.rate
+            v.phase += 70.0 / rate
             s = n * 0.35 + _square(v.phase) * 0.35
         elif v.cue == CUE_WIN:
             var notes = [523.25, 659.25, 783.99, 1046.5]
             var k = min(Int(t / 0.2), 3)
-            v.phase += notes[k] / self.rate
+            v.phase += notes[k] / rate
             s = _square(v.phase) * 0.45
             env = 1.0 - t / len
         elif v.cue == CUE_LOSE:
             var f = 400.0 - 300.0 * (t / len)
-            v.phase += f / self.rate
+            v.phase += f / rate
             s = _square(v.phase) * 0.5
         v.age += 1
-        if Float64(v.age) / self.rate >= len:
+        if Float64(v.age) / rate >= len:
             v.cue = -1
         return s * env
 
@@ -128,7 +128,7 @@ struct Sfx(Movable):
             var sum = 0.0
             for j in range(VOICES):
                 if self.voices[j].cue >= 0:
-                    sum += self._sample(self.voices[j])
+                    sum += Self._sample(self.rate, self.voices[j])
             var out = sum * MASTER
             if out > 1.0:
                 out = 1.0

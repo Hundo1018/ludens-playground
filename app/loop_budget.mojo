@@ -48,7 +48,7 @@ def playground_loop_budget(hz: Int32, seconds: Int32, out_ptr: UInt64) abi("C") 
     """Write (frames with a tick, median ns of those, median ns of all frames) to `out`; 0 ok, 1 on failure."""
     try:
         var r = budget(Int(hz), Int(seconds))
-        var out = Pointer[UInt64, MutUntrackedOrigin](unsafe_from_address=Int(out_ptr))
+        var out = Pointer[UInt64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(out_ptr))
         out[0] = UInt64(r[0])
         out[1] = UInt64(r[1])
         out[2] = UInt64(r[2])

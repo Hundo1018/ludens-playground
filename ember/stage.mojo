@@ -40,7 +40,6 @@ from ecs.sparse_backend import SparseSetBackend
 from ecs.component import ComponentType
 from ecs.entity import Entity
 from ecs.commands import CommandBuffer
-from ecs.relations import RelationStore
 from game.draw_item import DrawItem, MAT_COLOR, MAT_TRIPLANAR, MAT_PBR, MAT_SKY
 from game.sprites import Sprite, DrawLayers, BLEND_ADD
 from game.sprite_atlas import SpriteAtlas
@@ -380,7 +379,6 @@ struct Stage(Movable):
     var art: Art
     var vis: World[Vis]
     var cmd: CommandBuffer
-    var rels: RelationStore
     var parts: ParticleSystem
     var torch_fx: List[Int]  # emitter of each torch flame, then of each chandelier
     var fx: List[Int]  # FX_KINDS x FX_POOL burst emitters
@@ -412,7 +410,6 @@ struct Stage(Movable):
         self.art = art.copy()
         self.vis = World[Vis]()
         self.cmd = CommandBuffer()
-        self.rels = RelationStore()
         self.parts = ParticleSystem(9000)
         self.torch_fx = List[Int]()
         self.fx = List[Int]()
@@ -930,7 +927,7 @@ struct Stage(Movable):
             if gl.decay != 1.0:
                 gl.power *= gl.decay
                 self.vis.set(e, gl)
-        self.cmd.apply(self.vis, self.rels)
+        self.cmd.apply(self.vis)
 
     def tick(mut self, g: Ember) raises:
         """One real tick (1 / 60 s), after the rules ran 0 or more of their own (`time.advance`)."""

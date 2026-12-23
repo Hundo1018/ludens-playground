@@ -18,3 +18,5 @@ jobs:
       - run: python3 scripts/shipped_assets.py --check  # assets/shipped.toml matches the manifest (#151)
       - name: "Every tests/*.mojo is run by a workflow (#145)"
         run: python3 scripts/tests_in_ci.py --selftest && python3 scripts/tests_in_ci.py
+      - name: "The workflows check out the revs deps.lock pins"
+        run: python3 scripts/pins.py --selftest && python3 scripts/pins.py

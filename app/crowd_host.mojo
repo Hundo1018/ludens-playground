@@ -19,8 +19,8 @@ struct CrowdHost(Movable):
         self.out = List[Float32]()
 
 
-def _host(handle: UInt64) -> Pointer[CrowdHost, MutUntrackedOrigin]:
-    return Pointer[CrowdHost, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _host(handle: UInt64) -> Pointer[CrowdHost, MutUnsafeUntrackedOrigin]:
+    return Pointer[CrowdHost, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 @export
@@ -29,7 +29,7 @@ def playground_crowd_new(n: Int32, boxes_ptr: UInt64, nboxes: Int32) abi("C") ->
     0 if n or the boxes are refused (printed)."""
     if n < 1 or n > 4096 or nboxes < 0:
         return 0
-    var src = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(boxes_ptr))
+    var src = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(boxes_ptr))
     var boxes = List[StaticBox]()
     for i in range(Int(nboxes)):
         var c = Vec3(Real(Float64(src[6 * i])), Real(Float64(src[6 * i + 1])), Real(Float64(src[6 * i + 2])), Real(0))

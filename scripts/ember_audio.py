@@ -8,7 +8,7 @@ Sources, all CC0 (assets/manifest.toml):
   music_glitch_stairs_stems       inthepixel, Glitch Stairs: the loops behind the layered music of the fight rooms
 
 Effects become `<clip>.lsound` (48 kHz mono 16-bit) through ludens-engine's scripts/assets/convert_wav.py at the pinned
-rev. Music becomes `<track>.mp3` (libmp3lame through PyAV, 44.1 kHz stereo, 112 kbit/s): the mixer streams MP3 and
+rev. Music becomes `<track>.mp3` (libmp3lame through ffmpeg, 44.1 kHz stereo, 112 kbit/s): the mixer streams MP3 and
 decodes only the block it renders, so a 75 s track costs its file size in memory, not 28 MB of samples.
 The layered loop of the fight rooms (ludens-playground#131) becomes `layer_<name>.flac`, four layers of 846,336 frames
 (eight bars at 100 BPM, 44.1 kHz stereo, 16-bit, each at 0.35 of its source level): FLAC, because the host decodes each layer once into the mixer's
@@ -89,26 +89,15 @@ def layer_pcm(z: zipfile.ZipFile, parts: list[str]) -> tuple[bytes, int]:
     return pcm.tobytes(), rate
 
 
-def encode_flac(pcm: bytes, rate: int, dest: pathlib.Path) -> None:
-    import av  # PyAV, pinned in ludens-engine's pixi.toml
-    import numpy as np
+def ffmpeg(args: list[str], data: bytes) -> None:
+    """Run the ffmpeg program of ludens-engine's wasm environment (its pixi.toml pins it) with `data` on stdin."""
+    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], check=False, input=data, stderr=subprocess.PIPE)
+    if run.returncode:
+        sys.exit(f"ember_audio: ffmpeg {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
 
-    out = av.open(str(dest), "w", format="flac")
-    stream = out.add_stream("flac", rate=rate)
-    stream.layout = "stereo"
-    stream.format = "s16"
-    samples = np.frombuffer(pcm, dtype="<i2").reshape(1, -1)
-    step = 4096
-    for start in range(0, samples.shape[1] // 2, step):
-        chunk = samples[:, start * 2:(start + step) * 2]
-        frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(chunk), format="s16", layout="stereo")
-        frame.sample_rate = rate
-        frame.pts = start
-        for p in stream.encode(frame):
-            out.mux(p)
-    for p in stream.encode(None):
-        out.mux(p)
-    out.close()
+
+def encode_flac(pcm: bytes, rate: int, dest: pathlib.Path) -> None:
+    ffmpeg(["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0", "-c:a", "flac", str(dest)], pcm)
 
 
 def member(z: zipfile.ZipFile, stem: str) -> str:
@@ -125,24 +114,10 @@ def lsound_info(path: pathlib.Path) -> dict:
 
 
 def encode_mp3(wav_bytes: bytes, dest: pathlib.Path) -> float:
-    import av  # PyAV, pinned in ludens-engine's pixi.toml
-
     with wave.open(io.BytesIO(wav_bytes)) as w:
         seconds = w.getnframes() / w.getframerate()
-    src = av.open(io.BytesIO(wav_bytes))
-    out = av.open(str(dest), "w", format="mp3")
-    stream = out.add_stream("libmp3lame", rate=44100)
-    stream.bit_rate = 112000
-    stream.layout = "stereo"
-    resampler = av.AudioResampler(format=stream.format, layout="stereo", rate=44100)
-    for frame in src.decode(audio=0):
-        for f in resampler.resample(frame):
-            out.mux(stream.encode(f))
-    for f in resampler.resample(None):
-        out.mux(stream.encode(f))
-    out.mux(stream.encode(None))
-    out.close()
-    src.close()
+    ffmpeg(["-f", "wav", "-i", "pipe:0", "-map", "0:a", "-c:a", "libmp3lame", "-b:a", "112k", "-ar", "44100", "-ac", "2",
+            str(dest)], wav_bytes)
     return seconds
 
 

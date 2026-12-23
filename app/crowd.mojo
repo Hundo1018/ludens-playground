@@ -156,6 +156,14 @@ def _route_fields(mesh: NavMesh) raises -> List[FlowField]:
     return out^
 
 
+def _check_corners(boxes: List[StaticBox]) raises:
+    for i in range(ROUTES):
+        var k = route_corner(i)
+        for b in boxes:
+            if abs(k[0] - b.c[0]) < b.h[0] + CLEAR and abs(k[2] - b.c[2]) < b.h[2] + CLEAR:
+                raise Error("crowd: route corner " + String(i) + " is inside a pillar; move the corner along its street")
+
+
 struct CrowdState(Movable):
     """The crowd in both backends, one flow field per route corner, and which backend is live."""
 
@@ -173,11 +181,7 @@ struct CrowdState(Movable):
         populate(self.sparse, n)
         populate(self.naive, n)
         self.mesh = floor_mesh(boxes)
-        for i in range(ROUTES):
-            var k = route_corner(i)
-            for b in boxes:
-                if abs(k[0] - b.c[0]) < b.h[0] + CLEAR and abs(k[2] - b.c[2]) < b.h[2] + CLEAR:
-                    raise Error("crowd: route corner " + String(i) + " is inside a pillar; move the corner along its street")
+        _check_corners(boxes)
         self.fields = _route_fields(self.mesh)
         self.use_naive = False
         self.n = n

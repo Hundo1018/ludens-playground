@@ -324,17 +324,17 @@ def _ms(v: Float32) -> String:
     return String(t // 10) + "." + String(t % 10)
 
 
-def _host(handle: UInt64) -> Pointer[Host, MutUntrackedOrigin]:
-    return Pointer[Host, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _host(handle: UInt64) -> Pointer[Host, MutUnsafeUntrackedOrigin]:
+    return Pointer[Host, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 @export
 def showcase_init(selector: UInt64, selector_len: UInt64, width: UInt32, height: UInt32) abi("C") -> UInt64:
     """Create the host on the canvas matching `selector` (UTF-8). 0 on failure."""
     try:
-        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
+        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
         var p = raw_alloc[Host](1)
-        p.unsafe_write(Host(String(StringSlice(unsafe_from_utf8=bytes)), width, height))
+        p.unsafe_write(Host(String(StringSpan(unsafe_from_utf8=bytes)), width, height))
         return UInt64(Int(p))
     except e:
         print("showcase_init:", e)
@@ -379,7 +379,7 @@ def showcase_load_font(app: UInt64, ptr: UInt64, length: UInt64) abi("C") -> Int
     try:
         var h = _host(app)
         var bytes = List[UInt8](length=Int(length), fill=0)
-        var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+        var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         for i in range(Int(length)):
             bytes[i] = src[i]
         _ = SdfFont(bytes.copy())  # parse here so a bad file is reported to the page

@@ -17,7 +17,7 @@ from app.rt_gpu import RtTracer, RtJob, flatten_bvh, rays_to_gpu
 from app.hub_ao import hub_ao_boxes, AO_N, AO_X0, AO_SIZE
 from std.math import sqrt
 from app.net_predict import PredictRun, run_predict_coupled, PREDICT_T, PREDICT_SEED, SEEN_HISTORY
-from app.net_fracture import FractureNetResult, run_fracture_session
+from app.net_fracture import FractureNetResult, SESSION_TICKS, run_fracture_session
 from app.skin_pass import build_palette_root, cpu_skin, palette_to_mats
 from app.skin_gpu import GpuSkinning, SkinJob
 from app.skin_pass import CpuSkinning, Skinning
@@ -864,7 +864,7 @@ struct Host(Movable):
         var town_lo = len(pal)
         if self.town:
             var tn = self.town.take()
-            town_guard = tn.guard
+            town_guard = tn.guard_agent
             for k in range(len(tn.crowd.pos)):
                 if len(pal) // 16 + c.joint_count > PALETTE_MATRICES:
                     self.palette_dropped += len(tn.crowd.pos) - k
@@ -1108,7 +1108,7 @@ struct Host(Movable):
             self.contacts += 1
             self.reset_player = True
             # B4: the tackle knocks the guard down: a figure on ball joints falls where it stood, pushed toward the player
-            var gp = tn.crowd.pos[tn.guard]
+            var gp = tn.crowd.pos[tn.guard_agent]
             var dx = player[0] - gp[0]
             var dz = player[2] - gp[2]
             var dl = (dx * dx + dz * dz) ** Real(0.5)
@@ -1118,9 +1118,9 @@ struct Host(Movable):
             self.guard_down = 300
             if self.town_motion:  # V5: the pose the skinned figure starts from
                 ref tm = self.town_motion.value()
-                self.knock_kind = tm.kind(tn.guard)
-                self.knock_frame = tm.frame_index(tn.guard)
-                self.knock_yaw = tm.yaw(tn.guard)
+                self.knock_kind = tm.kind(tn.guard_agent)
+                self.knock_frame = tm.frame_index(tn.guard_agent)
+                self.knock_yaw = tm.yaw(tn.guard_agent)
         self.town = tn^
 
     def _audio_goals(mut self) raises:
@@ -1254,17 +1254,17 @@ def _blend_scene(prev: List[DrawItem], var cur: List[DrawItem], alpha: Float64) 
     return cur^
 
 
-def _host(handle: UInt64) -> Pointer[Host, MutUntrackedOrigin]:
-    return Pointer[Host, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _host(handle: UInt64) -> Pointer[Host, MutUnsafeUntrackedOrigin]:
+    return Pointer[Host, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 @export
 def playground_host_init(selector: UInt64, selector_len: UInt64, width: UInt32, height: UInt32) abi("C") -> UInt64:
     """Create the Frontier host on the canvas matching `selector` (UTF-8). 0 on failure."""
     try:
-        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
+        var bytes = Span(unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(selector)), length=Int(selector_len))
         var p = raw_alloc[Host](1)
-        p.unsafe_write(Host(String(StringSlice(unsafe_from_utf8=bytes)), width, height))
+        p.unsafe_write(Host(String(StringSpan(unsafe_from_utf8=bytes)), width, height))
         return UInt64(Int(p))
     except e:
         print("playground_host_init:", e)
@@ -1440,7 +1440,7 @@ def playground_host_asset(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64)
     are copied here, so the page may free its buffer when this returns. 0 ok, -1 failed."""
     var h = _host(app)
     try:
-        var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+        var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         var bytes = List[UInt8](length=Int(length), fill=0)
         for i in range(Int(length)):
             bytes[i] = src[i]
@@ -1537,7 +1537,7 @@ def playground_host_fracture_net(app: UInt64, latency: Int32, jitter: Int32, los
     if latency < 0 or latency > 30 or jitter < 0 or jitter > 10 or loss_permille < 0 or loss_permille > 500:
         return -3
     try:
-        var r = run_fracture_session(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), UInt64(1234), 240)
+        var r = run_fracture_session(Int(latency), Int(jitter), Real(Float64(loss_permille) / 1000.0), UInt64(1234), SESSION_TICKS)
         var ok = r.all_at_T and r.hashes_equal and r.settled
         _host(app)[].fracnet = r^
         return 1 if ok else 0
@@ -1609,8 +1609,8 @@ struct ClientPeer(Movable):
         self.out = List[UInt8]()
 
 
-def _peer(handle: UInt64) -> Pointer[ClientPeer, MutUntrackedOrigin]:
-    return Pointer[ClientPeer, MutUntrackedOrigin](unsafe_from_address=Int(handle))
+def _peer(handle: UInt64) -> Pointer[ClientPeer, MutUnsafeUntrackedOrigin]:
+    return Pointer[ClientPeer, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(handle))
 
 
 @export
@@ -1652,7 +1652,7 @@ def playground_host_client_receive(handle: UInt64, from_node: Int32, ptr: UInt64
     """A message from node `from_node`: `length` bytes at `ptr` in this module's memory. 0, or -1 if it was refused."""
     var s = _peer(handle)
     var msg = List[UInt8]()
-    var src = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for k in range(Int(length)):
         msg.append(src[k])
     try:
@@ -1999,8 +1999,8 @@ def playground_host_texture_result(app: UInt64) abi("C") -> Float64:
     try:
         var job = h[].tex_job.take()
         var levels = h[].wall.value().copy()
-        var p0 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(job.req0.take()))
-        var p4 = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(job.req4.take()))
+        var p0 = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req0.take()))
+        var p4 = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req4.take()))
         var worst = 0
         for i in range(256 * 256 * 4):
             var d = Int(p0[i]) - Int(levels[0][i])
@@ -2063,7 +2063,7 @@ def playground_host_c3_result(app: UInt64) abi("C") -> Int64:
         return -1
     try:
         var job = h[].c3_job.take()
-        var px = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(job.req.take()))
+        var px = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req.take()))
         var off = (Int(C3_H) // 2) * Int(padded_row_pitch(C3_W)) + (Int(C3_W) // 2) * 4
         var rgb = Int64(px[off]) << 16 | Int64(px[off + 1]) << 8 | Int64(px[off + 2])
         job.cap.unmap()
@@ -2201,7 +2201,7 @@ def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> I
     var h = _host(app)
     if n < 0:
         return -1
-    var src = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     var rows = List[CrowdRow]()
     if len(h[].ext_hist) >= 4:
         rows = h[].ext_hist.pop(0)
@@ -2254,11 +2254,11 @@ def playground_host_town_motion(app: UInt64, which: Int32) abi("C") -> Int32:
     ref tm = h.town_motion.value()
     ref tn = h.town.value()
     if which == 0:
-        return Int32(101 + tm.kind(tn.guard))
+        return Int32(101 + tm.kind(tn.guard_agent))
     if which == 1 or which == 2:
         var n = 0
         for a in range(tm.agents()):
-            if a == tn.guard:
+            if a == tn.guard_agent:
                 continue
             var run = tm.kind(a) == 6
             if (which == 2) == run:
@@ -2267,7 +2267,7 @@ def playground_host_town_motion(app: UInt64, which: Int32) abi("C") -> Int32:
     if which == 3:
         return Int32(tm.switches)
     if which == 4:
-        var v = tn.crowd.vel[tn.guard]
+        var v = tn.crowd.vel[tn.guard_agent]
         return Int32(Int(((v[0] * v[0] + v[1] * v[1]) ** 0.5) * 1000.0))
     return -1
 
@@ -2340,7 +2340,7 @@ def playground_host_audio_clip(app: UInt64, ptr: UInt64, frames: Int32) abi("C")
     var h = _host(app)
     if not h[].audio:
         return -1
-    var src = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(ptr))
+    var src = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     var samples = List[Float32]()
     for i in range(Int(frames) * 2):
         samples.append(src.unsafe_offset(i)[])
@@ -2370,7 +2370,7 @@ def playground_host_audio_render(app: UInt64, dst: UInt64, frames: Int32) abi("C
     except e:
         print("playground_host_audio_render:", e)
         return -2
-    var dstp = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(dst))
+    var dstp = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(dst))
     for i in range(len(out)):
         dstp.unsafe_offset(i)[] = out[i]
     h[].audio_rendered += Int(frames)

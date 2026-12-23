@@ -19,7 +19,7 @@ def run(frames: Int, seed: UInt64) raises -> Showcase:
 def main() raises:
     var failed = 0
 
-    def need(cond: Bool, what: String) capturing:
+    def need(cond: Bool, what: String) {mut failed}:
         print("  [" + ("PASS" if cond else "FAIL") + "]", what)
         if not cond:
             failed += 1

@@ -14,7 +14,6 @@ from wgpu import (
     WGPUBufferBindingLayout, WGPUSamplerBindingLayout, WGPUTextureBindingLayout, WGPUStorageTextureBindingLayout,
     WGPUBindGroupEntry, WGPUMapMode, WGPUTextureFormat, WGPUTextureUsage,
 )
-from wgpu import null_opaque
 
 comptime READ_CS = """
 @group(0) @binding(0) var a : texture_depth_2d;
@@ -93,25 +92,25 @@ def main() raises:
     var readback = device.create_buffer(UInt64(16 * 4), WGPUBufferUsage.MAP_READ | WGPUBufferUsage.COPY_DST, label="skin_map")
     var entries: List[WGPUBindGroupLayoutEntry] = [
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(0), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(0)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(4), UInt32(2), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(0), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, UInt32(0), UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(0)),
+            WGPUTextureBindingLayout(None, UInt32(4), UInt32(2), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(1), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(0)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(4), UInt32(2), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(1), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, UInt32(0), UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(0)),
+            WGPUTextureBindingLayout(None, UInt32(4), UInt32(2), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
         WGPUBindGroupLayoutEntry(
-            null_opaque(), UInt32(2), WGPUShaderStage.COMPUTE.value, UInt32(0),
-            WGPUBufferBindingLayout(null_opaque(), WGPUBufferBindingType.Storage, UInt32(0), UInt64(0)),
-            WGPUSamplerBindingLayout(null_opaque(), UInt32(0)),
-            WGPUTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
-            WGPUStorageTextureBindingLayout(null_opaque(), UInt32(0), UInt32(0), UInt32(0)),
+            None, UInt32(2), WGPUShaderStage.COMPUTE.value, UInt32(0),
+            WGPUBufferBindingLayout(None, WGPUBufferBindingType.Storage, UInt32(0), UInt64(0)),
+            WGPUSamplerBindingLayout(None, UInt32(0)),
+            WGPUTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
+            WGPUStorageTextureBindingLayout(None, UInt32(0), UInt32(0), UInt32(0)),
         ),
     ]
     var bgl = device.create_bind_group_layout(entries)
@@ -119,9 +118,9 @@ def main() raises:
     var shader = device.create_shader_module_wgsl(READ_CS, "skin_read_cs")
     var pipeline = device.create_compute_pipeline(shader, "main", pl, "skin_read_pipe")
     var bg_entries: List[WGPUBindGroupEntry] = [
-        WGPUBindGroupEntry(null_opaque(), UInt32(0), null_opaque(), UInt64(0), UInt64(0), null_opaque(), static_view_keep.handle().raw),
-        WGPUBindGroupEntry(null_opaque(), UInt32(1), null_opaque(), UInt64(0), UInt64(0), null_opaque(), skin_view_keep.handle().raw),
-        WGPUBindGroupEntry(null_opaque(), UInt32(2), out.handle().raw, UInt64(0), UInt64(16 * 4), null_opaque(), null_opaque()),
+        WGPUBindGroupEntry(None, UInt32(0), None, UInt64(0), UInt64(0), None, static_view_keep.handle().raw),
+        WGPUBindGroupEntry(None, UInt32(1), None, UInt64(0), UInt64(0), None, skin_view_keep.handle().raw),
+        WGPUBindGroupEntry(None, UInt32(2), out.handle().raw, UInt64(0), UInt64(16 * 4), None, None),
     ]
     var bg = device.create_bind_group(bgl, bg_entries, "skin_read_group")
     _ = static_view_keep.handle().raw
@@ -139,7 +138,7 @@ def main() raises:
     while not request.ready():
         _ = device.poll(True)
     var raw = request.take()
-    var f = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(raw))
+    var f = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(raw))
     var worst = 0.0
     var box_texels = 0
     for i in range(8):

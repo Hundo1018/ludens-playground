@@ -1,7 +1,7 @@
 // Reference baseline C (Battlefield 1: destruction synchronized across players), in the page's wasm: a fractured wall on a
 // SnapshotServer with two SnapshotClients (app/net_fracture.mojo). A 2000 kg crate breaks the wall on the server; the
 // clients load the server's snapshots. For the baseline's link (latency 4) and the page's lossy link (latency 4, jitter 3,
-// 10 % loss): both clients reach tick 240, their read-back hashes equal the server's, the fragments have settled, the wall
+// 10 % loss): both clients reach tick 360, their read-back hashes equal the server's, the fragments have settled, the wall
 // broke, each client shows the server's moved fragments, and the settled snapshots cost less than the break.
 // usage: node scripts/fracnet_check.mjs <chrome> <url> [timeout_s=300]
 import { spawn } from 'node:child_process';
@@ -38,7 +38,7 @@ for (const [lat, jit, loss, name] of [[4, 0, 0, 'latency 4'], [4, 3, 100, 'laten
   const r = await js(`window.host.x.playground_host_fracture_net(window.host.app, ${lat}, ${jit}, ${loss})`);
   const s = []; for (let k = 0; k <= 8; k++) s.push(await stat(k));
   console.log(`${name}: result ${r} in ${Date.now() - t0} ms; events ${s[0]}, moved ${s[1]}/${s[2]}/${s[3]}, bytes break ${s[4]}, settled ${s[5]}, frames ${s[8]}`);
-  need(r === 1, `${name}: both clients reach tick 240 with hashes equal to the server's and the fragments settled (result ${r})`);
+  need(r === 1, `${name}: both clients reach tick 360 with hashes equal to the server's and the fragments settled (result ${r})`);
   need(s[6] === 1 && s[7] === 1, `${name}: hashes equal (${s[6]}), settled (${s[7]})`);
   need(s[0] > 0, `${name}: the wall breaks (${s[0]} fracture events)`);
   need(s[1] > 0 && s[2] === s[1] && s[3] === s[1], `${name}: each client shows the server's ${s[1]} moved fragments (${s[2]}, ${s[3]})`);
