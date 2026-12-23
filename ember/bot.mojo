@@ -5,7 +5,7 @@ moving or its target is above, dashes when a fireball is about to land, and take
 good; it is the same on every run, which is what the hash lines and the browser check need."""
 from geometry.vec import Real, Vec2
 from physics2d.shape2d import len2
-from ember.ember import Ember, Pad, Place, Foe, Shot, foe_centre, PH_PLAY, PH_BOON
+from ember.ember import Ember, Pad, Place, Foe, Shot, foe_centre, Phase
 
 
 struct Bot(Copyable, Movable):
@@ -21,10 +21,10 @@ struct Bot(Copyable, Movable):
     def step(mut self, g: Ember) -> Pad:
         var pad = Pad.idle()
         self.t += 1
-        if g.phase == PH_BOON:
+        if g.phase == Phase.boon:
             pad.attack = g.phase_t > 20 and self.t % 2 == 0
             return pad
-        if g.phase != PH_PLAY:
+        if g.phase != Phase.play:
             return pad
         var p = g.pc.pos
         var best = Real(1e9)
@@ -58,7 +58,7 @@ struct Bot(Copyable, Movable):
             if found and not g.pc.on_ground and d[1] < -1.0 and abs(d[0]) < 2.5:
                 pad.attack = self.t % 3 == 0  # dive kick
         for e in g.shots():
-            if g.ents.get[Shot](e).team == 1:
+            if g.ents.get[Shot](e).hostile:
                 var pl = g.ents.get[Place](e)
                 var to = p - pl.pos
                 if len2(to) < 2.6 and to[0] * pl.vel[0] + to[1] * pl.vel[1] > 0:

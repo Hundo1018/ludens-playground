@@ -1,7 +1,7 @@
 """The sound effects (game/sfx.mojo): silence with no cue, sound with one, every cue ends, the output stays inside
 [-1, 1], and the same cues give the same samples. Native only: `pixi run -e wasm test-game`."""
-from arena.arena import CUE_PICKUP, CUE_HIT, CUE_JUMP, CUE_WIN, CUE_LOSE, CUE_RAIN
-from arena.sfx import Sfx, cue_seconds, cue_clip, CUE_COUNT
+from arena.arena import Cue
+from arena.sfx import Sfx, cue_seconds, cue_clip
 from std.math import sqrt
 
 comptime RATE = 48000
@@ -53,7 +53,7 @@ def main() raises:
     quiet.render(pcm, 480)
     c.ok(len(pcm) == 960 and peak(pcm) == 0.0, "no cue, silence (" + String(len(pcm)) + " floats)")
 
-    var cues = [CUE_PICKUP, CUE_HIT, CUE_JUMP, CUE_WIN, CUE_LOSE, CUE_RAIN]
+    var cues: List[Cue] = [Cue.pickup, Cue.hit, Cue.jump, Cue.win, Cue.lose, Cue.rain]
     var names = ["pickup", "hit", "jump", "win", "lose", "rain"]
     for k in range(len(cues)):
         var s = Sfx(RATE)
@@ -69,7 +69,7 @@ def main() raises:
     # all voices at once, with the same cue many times over: still limited
     var loud = Sfx(RATE)
     for _ in range(20):
-        loud.trigger(CUE_HIT)
+        loud.trigger(Cue.hit)
     loud.render(pcm, 4800)
     c.ok(peak(pcm) <= 1.0 and loud.busy() <= 8, "20 hits at once stay inside [-1, 1] with at most 8 voices")
 
@@ -79,31 +79,31 @@ def main() raises:
     var pa = List[Float32]()
     var pb = List[Float32]()
     for _ in range(3):
-        a.trigger(CUE_PICKUP)
-        b.trigger(CUE_PICKUP)
-        a.trigger(CUE_HIT)
-        b.trigger(CUE_HIT)
+        a.trigger(Cue.pickup)
+        b.trigger(Cue.pickup)
+        a.trigger(Cue.hit)
+        b.trigger(Cue.hit)
         a.render(pa, 3000)
         b.render(pb, 3000)
     c.ok(checksum(pa) == checksum(pb), "the same cues at the same times give the same samples (" + String(checksum(pa)) + ")")
     var d = Sfx(RATE)
-    d.trigger(CUE_PICKUP)
+    d.trigger(Cue.pickup)
     var pd = List[Float32]()
     d.render(pd, 3000)
     c.ok(checksum(pd) != checksum(pa), "different cues give different samples")
 
     # clips: what the shell registers with the audio scene, one per cue
     var clips_ok = True
-    for cue in range(1, CUE_COUNT + 1):
+    for cue in Cue.all():
         var clip = cue_clip(cue, RATE)
         var want = (Int(cue_seconds(cue) * Float64(RATE)) + 1) * 2
         var tail = abs(Float64(clip[len(clip) - 1]))
         if len(clip) != want or rms(clip) < 0.02 or peak(clip) > 1.0 or tail > 0.001:
             clips_ok = False
-            print("  clip", cue, "length", len(clip), "want", want, "rms", rms(clip), "last sample", tail)
-    c.ok(clips_ok and CUE_COUNT == len(cues), "every cue renders to a clip of its own length that is audible and ends in silence")
-    c.ok(checksum(cue_clip(CUE_PICKUP, RATE)) == checksum(cue_clip(CUE_PICKUP, RATE)), "a cue's clip is the same every time")
-    c.ok(len(cue_clip(99, RATE)) == 2 and peak(cue_clip(99, RATE)) == 0.0, "an unknown cue is one silent frame")
+            print("  clip", cue.code(), "length", len(clip), "want", want, "rms", rms(clip), "last sample", tail)
+    c.ok(clips_ok and Cue.all() == cues, "every cue renders to a clip of its own length that is audible and ends in silence")
+    c.ok(checksum(cue_clip(Cue.pickup, RATE)) == checksum(cue_clip(Cue.pickup, RATE)), "a cue's clip is the same every time")
+    c.ok(not Cue.from_code(0) and not Cue.from_code(7), "no cue has number 0 or 7")
 
     print("arena_sfx:", c.passed, "/", c.passed + c.failed, "checks")
     if c.failed > 0:

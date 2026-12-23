@@ -45,7 +45,7 @@ from physics2d.query2d import raycast
 from gameplay.character2d import Character2, CharConfig2
 from gameplay.jump_feel import JumpConfig
 from gameplay.inventory import LootTable
-from gameplay.flow import Flags, FLAG_INT
+from gameplay.flow import Flags, FlagKind
 from gameplay.save import SaveWriter, SaveReader
 from ai.perception import Perception, SenseConfig
 from ai.steering import arrive
@@ -56,8 +56,8 @@ from ecs.component import ComponentType
 from ecs.entity import Entity
 from ecs.commands import CommandBuffer
 from ember.level import (
-    Room, make_room, sub_seed, room_kind, room_tier, RUN_ROOMS, KIND_SHRINE, KIND_COMBAT, KIND_BOSS,
-    FOE_GHOUL, FOE_WIZARD, FOE_SERAPH, PURPOSE_BOONS, PURPOSE_DROPS, PURPOSE_AI,
+    Room, make_room, sub_seed, room_kind, room_tier, RUN_ROOMS, RoomKind, FoeKind, PURPOSE_BOONS, PURPOSE_DROPS,
+    PURPOSE_AI,
 )
 
 comptime TICK: Real = 1.0 / 60.0
@@ -82,69 +82,6 @@ comptime CAT_PLAYER: UInt32 = 1
 comptime CAT_FOE: UInt32 = 2
 comptime CAT_EMBER: UInt32 = 4
 
-# player states
-comptime P_FREE = 0
-comptime P_ATTACK = 1
-comptime P_DASH = 2
-comptime P_HURT = 3
-comptime P_LAND = 4  # the squat after a dive kick
-comptime P_DEAD = 5
-
-comptime ATK_PALM = 0
-comptime ATK_SWEEP = 1
-comptime ATK_KICK = 2
-comptime ATK_DIVE = 3
-
-# run phases
-comptime PH_PLAY = 0
-comptime PH_BOON = 1  # the simulation waits for one of three boons
-comptime PH_TALK = 2  # the keeper is speaking (ember/keeper.mojo)
-comptime PH_DEAD = 3
-comptime PH_WON = 4
-
-# boons
-comptime BOON_VIGOR = 0  # +1 heart, healed
-comptime BOON_FURY = 1  # the rising kick and the dive hit 1 harder
-comptime BOON_SWIFT = 2  # dash ready sooner
-comptime BOON_FEATHER = 3  # one more air jump
-comptime BOON_SIPHON = 4  # every fifth kill heals a heart
-comptime BOON_BOLT = 5  # the palm blast throws a bolt
-comptime BOON_THORNS = 6  # dashing through an enemy hurts it
-comptime BOON_MAGNET = 7  # embers come from farther and are worth more
-comptime BOON_COUNT = 8
-
-# events (Ev.kind)
-comptime EV_JUMP = 1
-comptime EV_AIR_JUMP = 2
-comptime EV_LAND = 3  # v: speed at touchdown
-comptime EV_DASH = 4
-comptime EV_SWING = 5  # i: attack
-comptime EV_HIT = 6  # an enemy was hit; i: attack, v: damage
-comptime EV_KILL = 7  # i: enemy kind
-comptime EV_HURT = 8  # the player was hit; v: hearts left
-comptime EV_DIE = 9
-comptime EV_ALERT = 10  # an enemy noticed the player
-comptime EV_LUNGE = 11
-comptime EV_CAST = 12  # a wizard starts a spell
-comptime EV_SHOOT = 13
-comptime EV_SHOT_END = 14  # a fireball hit a wall
-comptime EV_REFLECT = 15  # the player hit a fireball back
-comptime EV_BLINK = 16  # a wizard vanishes or appears
-comptime EV_EMBER = 17  # an ember was collected
-comptime EV_CLEAR = 18  # the room's last enemy fell
-comptime EV_ROOM = 19  # a new room starts; i: index
-comptime EV_BOON = 20  # i: boon
-comptime EV_TELEGRAPH = 21  # the seraph winds up; i: 0 swoop, 1 burst
-comptime EV_SWOOP = 22
-comptime EV_BURST = 23
-comptime EV_PHASE = 24  # the seraph's second phase
-comptime EV_STAGGER = 25
-comptime EV_WIN = 26
-comptime EV_HEAL = 27
-comptime EV_STEP = 28  # a footfall
-comptime EV_DIVE_LAND = 29
-comptime EV_TALK = 30
-
 # enemy events for the state machines
 comptime E_SEE = 0
 comptime E_READY = 1
@@ -155,13 +92,238 @@ comptime E_HIT = 5
 comptime E_RECOVERED = 6
 
 
+enum PlayerState(Equatable, ImplicitlyCopyable, Writable):
+    """What the player's body is doing. `code` is the number in `Ember.hash`."""
+
+    case free
+    case attack
+    case dash
+    case hurt
+    case land  # the squat after a dive kick
+    case dead
+
+    def code(self) -> Int:
+        match self:
+            case .free:
+                return 0
+            case .attack:
+                return 1
+            case .dash:
+                return 2
+            case .hurt:
+                return 3
+            case .land:
+                return 4
+            case .dead:
+                return 5
+
+
+enum Strike(Equatable, ImplicitlyCopyable, Writable):
+    """The player's attacks; the first three chain in this order. `code` is the number in `Ember.hash`."""
+
+    case palm
+    case sweep
+    case kick
+    case dive
+
+    def code(self) -> Int:
+        match self:
+            case .palm:
+                return 0
+            case .sweep:
+                return 1
+            case .kick:
+                return 2
+            case .dive:
+                return 3
+
+    def next(self) -> Optional[Self]:
+        """The attack that may follow this one on the ground."""
+        match self:
+            case .palm:
+                return Self.sweep
+            case .sweep:
+                return Self.kick
+            case .kick:
+                return None
+            case .dive:
+                return None
+
+    def heavy(self) -> Bool:
+        """The rising kick and the dive: `Boon.fury` adds to them, and they shake the picture more."""
+        return self == .kick or self == .dive
+
+
+enum Phase(Equatable, ImplicitlyCopyable, Writable):
+    """The phases of a run. `code` is the number in `Ember.hash` and in `ember_stat`."""
+
+    case play
+    case boon  # the simulation waits for one of three boons
+    case talk  # the keeper is speaking (ember/keeper.mojo)
+    case dead
+    case won
+
+    def code(self) -> Int:
+        match self:
+            case .play:
+                return 0
+            case .boon:
+                return 1
+            case .talk:
+                return 2
+            case .dead:
+                return 3
+            case .won:
+                return 4
+
+
+enum Boon(Equatable, ImplicitlyCopyable, Writable):
+    """The gifts of a cleared room. `code` is the index in `Ember.boons` and the place of its count in a save."""
+
+    case vigor  # +1 heart, healed
+    case fury  # the rising kick and the dive hit 1 harder
+    case swift  # dash ready sooner
+    case feather  # one more air jump
+    case siphon  # every fifth kill heals a heart
+    case bolt  # the palm blast throws a bolt
+    case thorns  # dashing through an enemy hurts it
+    case magnet  # embers come from farther and are worth more
+
+    def code(self) -> Int:
+        match self:
+            case .vigor:
+                return 0
+            case .fury:
+                return 1
+            case .swift:
+                return 2
+            case .feather:
+                return 3
+            case .siphon:
+                return 4
+            case .bolt:
+                return 5
+            case .thorns:
+                return 6
+            case .magnet:
+                return 7
+
+    @staticmethod
+    def all() -> List[Self]:
+        """Every boon in the order of `code`."""
+        return [Self.vigor, Self.fury, Self.swift, Self.feather,
+            Self.siphon, Self.bolt, Self.thorns, Self.magnet]
+
+
+comptime BOON_COUNT = 8
+
+
+union What(Equatable, ImplicitlyCopyable, Writable):
+    """What happened. `code` (1 .. `EVENT_KINDS`) is the index in `Stage.counts`."""
+
+    case jump()
+    case air_jump()
+    case land(Real, Bool)  # speed at touchdown; the seraph fell
+    case dash(Real)  # the direction, -1 or 1
+    case swing(Strike)
+    case hit(Strike, Int)  # an enemy was hit: by what, damage
+    case kill(FoeKind)
+    case hurt()  # the player was hit
+    case die()
+    case alert()  # an enemy noticed the player
+    case lunge()
+    case cast()  # a wizard starts a spell
+    case shoot()
+    case shot_end(Bool)  # a fireball hit a wall; it was an enemy's
+    case reflect()  # the player hit a fireball back
+    case blink()  # a wizard vanishes or appears
+    case ember()  # an ember was collected
+    case clear()  # the room's last enemy fell
+    case room()  # a new room starts
+    case boon()  # one was taken
+    case telegraph(Bool)  # the seraph winds up: a burst, else a swoop
+    case swoop()
+    case burst()
+    case phase()  # the seraph's second phase
+    case stagger()
+    case win()
+    case heal()
+    case step()  # a footfall
+    case dive_land()
+    case talk()
+
+    def code(self) -> Int:
+        match self:
+            case .jump():
+                return 1
+            case .air_jump():
+                return 2
+            case .land(_, _):
+                return 3
+            case .dash(_):
+                return 4
+            case .swing(_):
+                return 5
+            case .hit(_, _):
+                return 6
+            case .kill(_):
+                return 7
+            case .hurt():
+                return 8
+            case .die():
+                return 9
+            case .alert():
+                return 10
+            case .lunge():
+                return 11
+            case .cast():
+                return 12
+            case .shoot():
+                return 13
+            case .shot_end(_):
+                return 14
+            case .reflect():
+                return 15
+            case .blink():
+                return 16
+            case .ember():
+                return 17
+            case .clear():
+                return 18
+            case .room():
+                return 19
+            case .boon():
+                return 20
+            case .telegraph(_):
+                return 21
+            case .swoop():
+                return 22
+            case .burst():
+                return 23
+            case .phase():
+                return 24
+            case .stagger():
+                return 25
+            case .win():
+                return 26
+            case .heal():
+                return 27
+            case .step():
+                return 28
+            case .dive_land():
+                return 29
+            case .talk():
+                return 30
+
+
+comptime EVENT_KINDS = 30
+
+
 @fieldwise_init
 struct Ev(Copyable, ImplicitlyCopyable, Movable):
-    var kind: Int
+    var what: What
     var x: Real
     var y: Real
-    var v: Real
-    var i: Int
 
 
 @fieldwise_init
@@ -197,12 +359,12 @@ struct Attack(Copyable, ImplicitlyCopyable, Movable):
     var stop: Int  # hitstop ticks the mode asks for
 
 
-def attack_def(a: Int) -> Attack:
-    if a == ATK_PALM:
+def attack_def(a: Strike) -> Attack:
+    if a == Strike.palm:
         return Attack(20, 4, 10, 11, 1, 5, 3, 0.2, 3.1, 0.9, 2.3, 5, 3)
-    if a == ATK_SWEEP:
+    if a == Strike.sweep:
         return Attack(22, 4, 11, 12, 1, 3, 9, 0.2, 3.4, 0.0, 1.3, 4, 3)
-    if a == ATK_KICK:
+    if a == Strike.kick:
         return Attack(30, 6, 14, 18, 2, 16, 10, 0.0, 3.0, 0.4, 3.7, 7, 6)
     return Attack(999, 0, 999, 999, 2, 9, -2, -0.4, 1.7, -0.7, 1.3, 0, 4)
 
@@ -216,10 +378,10 @@ struct FoeDef(Copyable, ImplicitlyCopyable, Movable):
     var embers: Int
 
 
-def foe_def(kind: Int) -> FoeDef:
-    if kind == FOE_GHOUL:
+def foe_def(kind: FoeKind) -> FoeDef:
+    if kind == FoeKind.ghoul:
         return FoeDef(3, 0.42, 1.0, 6.2, 3)
-    if kind == FOE_WIZARD:
+    if kind == FoeKind.wizard:
         return FoeDef(3, 0.45, 1.05, 0, 4)
     return FoeDef(40, 1.5, 1.5, 8.5, 30)
 
@@ -242,7 +404,7 @@ struct Health(ComponentType):
 struct Foe(ComponentType):
     """An enemy's mind. Its body is a `Place` and a `Health`."""
     comptime ID: Int = 2
-    var kind: Int
+    var kind: FoeKind
     var facing: Int
     var state: Int  # leaf of the kind's state machine
     var t: Int  # ticks in the state
@@ -258,7 +420,7 @@ struct Foe(ComponentType):
     var pain: Int  # damage since the last stagger (seraph)
     var phase: Int
 
-    def __init__(out self, kind: Int, pos: Vec2):
+    def __init__(out self, kind: FoeKind, pos: Vec2):
         self.kind = kind
         self.facing = -1
         self.state = 0
@@ -276,15 +438,15 @@ struct Foe(ComponentType):
         self.phase = 0
 
 
-def foe_centre(kind: Int, pos: Vec2) -> Vec2:
-    if kind == FOE_SERAPH:
+def foe_centre(kind: FoeKind, pos: Vec2) -> Vec2:
+    if kind == FoeKind.seraph:
         return pos
     return pos + Vec2(0, foe_def(kind).half)
 
 
-def foe_shape(kind: Int, pos: Vec2) -> Poly2:
+def foe_shape(kind: FoeKind, pos: Vec2) -> Poly2:
     var d = foe_def(kind)
-    if kind == FOE_SERAPH:
+    if kind == FoeKind.seraph:
         return Poly2.circle(pos, d.radius)
     var h = d.half - d.radius
     var c = pos + Vec2(0, d.half)
@@ -295,7 +457,7 @@ def foe_shape(kind: Int, pos: Vec2) -> Poly2:
 struct Shot(ComponentType):
     """A fireball or a bolt; it moves by its `Place`."""
     comptime ID: Int = 3
-    var team: Int  # 1 the enemies', 0 the player's (a bolt or a fireball hit back)
+    var hostile: Bool  # an enemy's; else the player's (a bolt or a fireball hit back)
     var life: Int
     var damage: Int
 
@@ -453,7 +615,7 @@ def _fnv(h: UInt64, v: Int) -> UInt64:
 struct Ember(Movable):
     var seed: UInt64
     var ticks: Int
-    var phase: Int
+    var phase: Phase
     var phase_t: Int
     var room: Room
     var w: World2
@@ -462,9 +624,9 @@ struct Ember(Movable):
     var hp: Int
     var max_hp: Int
     var facing: Int
-    var state: Int
+    var state: PlayerState
     var state_t: Int
-    var attack: Int
+    var attack: Strike
     var atk_buf: Int  # ticks since attack was pressed
     var dash_buf: Int
     var dash_cd: Int
@@ -486,8 +648,8 @@ struct Ember(Movable):
     var door_open: Bool
     var cleared_t: Int  # tick the room was cleared, -1 before
     # the run
-    var boons: List[Int]  # count per boon
-    var offer: List[Int]  # the three boons on offer in PH_BOON
+    var boons: List[Int]  # count per boon, by `Boon.code`
+    var offer: List[Boon]  # the three boons on offer in `Phase.boon`
     var pick: Int
     var pick_axis: Int
     var embers: Int
@@ -504,7 +666,7 @@ struct Ember(Movable):
     def __init__(out self, seed: UInt64, profile: ProfileRec = ProfileRec.empty()) raises:
         self.seed = seed
         self.ticks = 0
-        self.phase = PH_PLAY
+        self.phase = Phase.play
         self.phase_t = 0
         self.room = make_room(seed, 0)
         self.w = World2(Vec2(0, -GRAVITY))
@@ -512,9 +674,9 @@ struct Ember(Movable):
         self.hp = START_HP
         self.max_hp = START_HP
         self.facing = 1
-        self.state = P_FREE
+        self.state = PlayerState.free
         self.state_t = 0
-        self.attack = 0
+        self.attack = .palm
         self.atk_buf = 1000
         self.dash_buf = 1000
         self.dash_cd = 0
@@ -535,19 +697,19 @@ struct Ember(Movable):
         self.door_open = False
         self.cleared_t = -1
         self.boons = List[Int](length=BOON_COUNT, fill=0)
-        self.offer = List[Int]()
+        self.offer = List[Boon]()
         self.pick = 0
         self.pick_axis = 0
         self.embers = 0
         self.kills = 0
         self.siphon = 0
         self.flags = Flags()
-        _ = self.flags.declare("met_keeper", FLAG_INT)
-        _ = self.flags.declare("rested", FLAG_INT)
-        _ = self.flags.declare("wagered", FLAG_INT)
+        _ = self.flags.declare("met_keeper", FlagKind.int)
+        _ = self.flags.declare("rested", FlagKind.int)
+        _ = self.flags.declare("wagered", FlagKind.int)
         # what the keeper's dialogue reads (set when a talk starts) and writes (ember/keeper.mojo)
         for name in ["gift", "hurt", "hearts", "wins"]:
-            _ = self.flags.declare(String(name), FLAG_INT)
+            _ = self.flags.declare(String(name), FlagKind.int)
         self.profile = profile
         self.events = List[Ev]()
         self.hits_landed = 0
@@ -575,10 +737,10 @@ struct Ember(Movable):
         self.w = World2(Vec2(0, -GRAVITY))
         self.w.set_tiles(self.room.grid.copy())
         var start = self.room.entry + Vec2(0, 1.07)
-        self.pc = Character2(self.w, start, Ember.player_config(self.boons[BOON_FEATHER]))
+        self.pc = Character2(self.w, start, Ember.player_config(self.boons[Boon.feather.code()]))
         self.pc.mask = 0
         self.w.set_filter(self.pc.body, CAT_PLAYER, 0)
-        self.state = P_FREE
+        self.state = PlayerState.free
         self.state_t = 0
         self.facing = 1
         self.invuln = 0
@@ -593,7 +755,7 @@ struct Ember(Movable):
             var f = Foe(s.foe, Vec2(s.x, s.y))
             var d = foe_def(s.foe)
             var sense = SenseConfig(16, 150, 1.5, 240, 0)
-            if s.foe == FOE_GHOUL:
+            if s.foe == FoeKind.ghoul:
                 var cfg = CharConfig2(
                     d.radius, d.half, d.speed, 40, 20, 28, Real(0.8726646), 0.01, 0.15, 0, 12, JumpConfig(13.5, 1.0, 0, 0, 1)
                 )
@@ -604,7 +766,7 @@ struct Ember(Movable):
                 self.chars.append(ch.copy())
                 f.state = G_PATROL
                 f.dir = 1 if range_i(self.ai_rng, 0, 2) == 0 else -1
-            elif s.foe == FOE_WIZARD:
+            elif s.foe == FoeKind.wizard:
                 f.state = W_IDLE
                 sense = SenseConfig(22, 360, 1.5, 120, 0)
                 f.cool = range_i(self.ai_rng, 0, 40)
@@ -617,10 +779,10 @@ struct Ember(Movable):
             self.ents.set(e, f)
         self.door_open = len(self.room.spots) == 0
         self.cleared_t = -1
-        self.phase = PH_PLAY
+        self.phase = Phase.play
         self.phase_t = 0
         self.profile.best_room = max(self.profile.best_room, index)
-        self.events.append(Ev(EV_ROOM, start[0], start[1], 0, index))
+        self.events.append(Ev(What.room(), start[0], start[1]))
 
     def foes(self) -> List[Entity]:
         """The living enemies. One killed this tick keeps its entity until the tick ends, with no hearts left."""
@@ -639,9 +801,9 @@ struct Ember(Movable):
         var n = 0
         for e in self.foes():
             ref f = self.ents.get[Foe](e)
-            if f.kind == FOE_SERAPH:
+            if f.kind == FoeKind.seraph:
                 n += 1
-            elif f.kind == FOE_WIZARD:
+            elif f.kind == FoeKind.wizard:
                 if f.state != W_IDLE and f.state != W_ALIVE:
                     n += 1
             elif f.state >= G_ALERT:
@@ -652,7 +814,7 @@ struct Ember(Movable):
         """How hard the fight is, 0 to 3, for the layered music (ludens-playground#131): 0 no enemy alive, 1 enemies
         alive but none fighting, 2 one or two fighting, 3 three or more fighting, or any fighting while the player has
         one heart left."""
-        if self.phase != PH_PLAY or self.alive_foes() == 0:
+        if self.phase != Phase.play or self.alive_foes() == 0:
             return 0
         var n = self.engaged_foes()
         if n == 0:
@@ -676,7 +838,7 @@ struct Ember(Movable):
         return self.pc.feet()
 
     def attack_frame_active(self) -> Bool:
-        if self.state != P_ATTACK:
+        if self.state != PlayerState.attack:
             return False
         var a = attack_def(self.attack)
         return self.state_t >= a.active0 and self.state_t < a.active1
@@ -689,19 +851,19 @@ struct Ember(Movable):
         return Poly2.box(hx, (a.y1 - a.y0) * 0.5, Vec2(f[0] + cx, f[1] + (a.y0 + a.y1) * 0.5))
 
     def dash_cooldown(self) -> Int:
-        return max(12, DASH_COOLDOWN - 9 * self.boons[BOON_SWIFT])
+        return max(12, DASH_COOLDOWN - 9 * self.boons[Boon.swift.code()])
 
-    def _start_attack(mut self, a: Int):
-        self.state = P_ATTACK
+    def _start_attack(mut self, a: Strike):
+        self.state = PlayerState.attack
         self.state_t = 0
         self.attack = a
         self.atk_buf = 1000
         self.swing_hit.clear()
         var f = self.feet()
-        self.events.append(Ev(EV_SWING, f[0], f[1] + 1.2, 0, a))
+        self.events.append(Ev(What.swing(a), f[0], f[1] + 1.2))
 
     def _start_dash(mut self):
-        self.state = P_DASH
+        self.state = PlayerState.dash
         self.state_t = 0
         self.dash_buf = 1000
         self.dash_cd = self.dash_cooldown()
@@ -709,7 +871,7 @@ struct Ember(Movable):
         if not self.pc.on_ground:
             self.air_dash = False
         var f = self.feet()
-        self.events.append(Ev(EV_DASH, f[0], f[1] + 1.0, Real(self.facing), 0))
+        self.events.append(Ev(What.dash(Real(self.facing)), f[0], f[1] + 1.0))
 
     def _player(mut self, pad: Pad) raises:
         if self.invuln > 0:
@@ -727,31 +889,31 @@ struct Ember(Movable):
         var want_attack = self.atk_buf <= BUFFER_TICKS
         var want_dash = self.dash_buf <= BUFFER_TICKS and self.dash_cd == 0 and (grounded or self.air_dash)
         var dir = _sign(wish)
-        if self.state == P_HURT:
+        if self.state == PlayerState.hurt:
             wish = 0
             jump = False
             self.state_t += 1
             if self.state_t >= HURT_TICKS:
-                self.state = P_FREE
-        elif self.state == P_LAND:
+                self.state = PlayerState.free
+        elif self.state == PlayerState.land:
             wish = 0
             jump = False
             self.state_t += 1
             if self.state_t >= 8:
-                self.state = P_FREE
-        elif self.state == P_DASH:
+                self.state = PlayerState.free
+        elif self.state == PlayerState.dash:
             self.pc.vel = Vec2(Real(self.facing) * DASH_SPEED, 0)
             wish = Real(self.facing)
             jump = False
             self.state_t += 1
-            if self.boons[BOON_THORNS] > 0:
+            if self.boons[Boon.thorns.code()] > 0:
                 self._thorns()
             if self.state_t >= DASH_TICKS:
-                self.state = P_FREE
+                self.state = PlayerState.free
                 self.pc.vel = Vec2(Real(self.facing) * RUN_SPEED, 0)
-        elif self.state == P_ATTACK:
+        elif self.state == PlayerState.attack:
             var a = attack_def(self.attack)
-            if self.attack == ATK_DIVE:
+            if self.attack == Strike.dive:
                 self.pc.vel = Vec2(Real(self.facing) * DIVE_VX, -DIVE_VY)
                 wish = Real(self.facing)
                 jump = False
@@ -764,50 +926,50 @@ struct Ember(Movable):
                     if dir != 0:
                         self.facing = dir
                     self._start_dash()
-                elif can and want_attack and self.attack < ATK_KICK:
+                elif can and want_attack and self.attack.next():
                     if dir != 0:
                         self.facing = dir
-                    self._start_attack(self.attack + 1)
+                    self._start_attack(self.attack.next().value())
                 elif can and jump:
-                    self.state = P_FREE
+                    self.state = PlayerState.free
                 else:
                     jump = False
-            if self.state == P_ATTACK:
+            if self.state == PlayerState.attack:
                 self.state_t += 1
                 if self.state_t >= a.total:
-                    self.state = P_FREE
-        if self.state == P_FREE:
+                    self.state = PlayerState.free
+        if self.state == PlayerState.free:
             if dir != 0:
                 self.facing = dir
             if want_dash:
                 self._start_dash()
             elif want_attack:
-                self._start_attack(ATK_PALM if grounded else ATK_DIVE)
+                self._start_attack(Strike.palm if grounded else Strike.dive)
         var jumps_before = self.pc.jump.jumps
         var vy_before = self.pc.vel[1]
         self.pc.update(self.w, wish, jump, held, pad.down, TICK)
         var f = self.feet()
         if self.pc.jump.jumps > jumps_before:
-            self.events.append(Ev(EV_JUMP if self.pc.jump.jumps == 1 else EV_AIR_JUMP, f[0], f[1], 0, 0))
+            self.events.append(Ev(What.jump() if self.pc.jump.jumps == 1 else What.air_jump(), f[0], f[1]))
         if self.pc.on_ground and not grounded:
-            if self.state == P_ATTACK and self.attack == ATK_DIVE:
-                self.state = P_LAND
+            if self.state == PlayerState.attack and self.attack == Strike.dive:
+                self.state = PlayerState.land
                 self.state_t = 0
-                self.events.append(Ev(EV_DIVE_LAND, f[0], f[1], -vy_before, 0))
+                self.events.append(Ev(What.dive_land(), f[0], f[1]))
             else:
-                self.events.append(Ev(EV_LAND, f[0], f[1], -vy_before, 0))
-        if self.pc.on_ground and self.state == P_FREE and abs(self.pc.vel[0]) > 2.0:
+                self.events.append(Ev(What.land(-vy_before, False), f[0], f[1]))
+        if self.pc.on_ground and self.state == PlayerState.free and abs(self.pc.vel[0]) > 2.0:
             self.walk_t += 1
             if self.walk_t % 17 == 0:
-                self.events.append(Ev(EV_STEP, f[0], f[1], 0, 0))
+                self.events.append(Ev(What.step(), f[0], f[1]))
         else:
             self.walk_t = 8
         self.fall_speed = -self.pc.vel[1]
         if self.attack_frame_active():
             self._swing()
-        if self.state == P_ATTACK and self.attack == ATK_PALM and self.state_t == 6 and self.boons[BOON_BOLT] > 0:
+        if self.state == PlayerState.attack and self.attack == Strike.palm and self.state_t == 6 and self.boons[Boon.bolt.code()] > 0:
             _ = self.ents.spawn2(
-                Place(Vec2(f[0] + Real(self.facing) * 2.4, f[1] + 1.5), Vec2(Real(self.facing) * 18, 0)), Shot(0, 40, 1)
+                Place(Vec2(f[0] + Real(self.facing) * 2.4, f[1] + 1.5), Vec2(Real(self.facing) * 18, 0)), Shot(False, 40, 1)
             )
 
     def _thorns(mut self) raises:
@@ -817,7 +979,7 @@ struct Ember(Movable):
                 continue
             if distance(body, foe_shape(self.ents.get[Foe](e).kind, self.ents.get[Place](e).pos)).overlap:
                 self.swing_hit.append(e.id)
-                self._damage(e, 1, Real(self.facing) * 4, 6, ATK_PALM)
+                self._damage(e, 1, Real(self.facing) * 4, 6, Strike.palm)
 
     def _swing(mut self) raises:
         var a = attack_def(self.attack)
@@ -828,19 +990,19 @@ struct Ember(Movable):
             if e.id in self.swing_hit:
                 continue
             var f = self.ents.get[Foe](e)
-            if f.kind == FOE_WIZARD and (f.state == W_OUT or f.state == W_IN):
+            if f.kind == FoeKind.wizard and (f.state == W_OUT or f.state == W_IN):
                 continue
             if distance(box, foe_shape(f.kind, self.ents.get[Place](e).pos)).overlap:
                 self.swing_hit.append(e.id)
                 var dmg = a.damage
-                if self.attack >= ATK_KICK:
-                    dmg += self.boons[BOON_FURY]
+                if self.attack.heavy():
+                    dmg += self.boons[Boon.fury.code()]
                 self._damage(e, dmg, Real(self.facing) * a.kb_x, a.kb_y, self.attack)
                 hit_any = True
         for e in self.shots():
             var s = self.ents.get[Shot](e)
             var pl = self.ents.get[Place](e)
-            if s.life > 0 and s.team == 1 and distance(box, Poly2.circle(pl.pos, 0.4)).overlap:
+            if s.life > 0 and s.hostile and distance(box, Poly2.circle(pl.pos, 0.4)).overlap:
                 # hit back at the nearest enemy, or straight ahead
                 var aim = Vec2(Real(self.facing), 0.1)
                 var best = Real(1e9)
@@ -851,18 +1013,18 @@ struct Ember(Movable):
                         best = l
                         aim = d / l
                 self.ents.set(e, Place(pl.pos, aim * 20))
-                self.ents.set(e, Shot(0, 90, 2))
+                self.ents.set(e, Shot(False, 90, 2))
                 self.reflected += 1
-                self.events.append(Ev(EV_REFLECT, pl.pos[0], pl.pos[1], 0, 0))
-        if hit_any and self.attack == ATK_DIVE:
+                self.events.append(Ev(What.reflect(), pl.pos[0], pl.pos[1]))
+        if hit_any and self.attack == Strike.dive:
             # the dive bounces off what it hits and may be used again
             self.pc.vel = Vec2(Real(self.facing) * 3, POGO_SPEED)
             self.pc.on_ground = False
-            self.state = P_FREE
+            self.state = PlayerState.free
             self.air_dash = True
             self.pc.jump.jumps = 1
 
-    def _damage(mut self, e: Entity, dmg: Int, kb_x: Real, kb_y: Real, attack: Int) raises:
+    def _damage(mut self, e: Entity, dmg: Int, kb_x: Real, kb_y: Real, attack: Strike) raises:
         var f = self.ents.get[Foe](e)
         var pl = self.ents.get[Place](e)
         var hl = self.ents.get[Health](e)
@@ -872,34 +1034,34 @@ struct Ember(Movable):
         hl.hp -= dmg
         hl.flash = 8
         self.hits_landed += 1
-        self.events.append(Ev(EV_HIT, c[0], c[1], Real(dmg), attack))
+        self.events.append(Ev(What.hit(attack, dmg), c[0], c[1]))
         # a hit is heard: enemies nearby turn to it
         _ = self.senses.hear(Vec3(c[0], 0, c[1], 0), 9, 0, 0, self.ticks)
         if hl.hp <= 0:
             hl.hp = 0
             self.kills += 1
             self.profile.kills += 1
-            self.events.append(Ev(EV_KILL, c[0], c[1], Real(f.facing), f.kind))
+            self.events.append(Ev(What.kill(f.kind), c[0], c[1]))
             if f.ch >= 0:
                 self.w.remove_body(self.chars[f.ch].body)
             self.senses.set_observer(f.obs, Vec3(-1000, 0, -1000, 0), Vec3(1, 0, 0, 0))
             self.cmd.despawn(e)
             self._drop(c, foe_def(f.kind).embers)
-            if self.boons[BOON_SIPHON] > 0:
+            if self.boons[Boon.siphon.code()] > 0:
                 self.siphon += 1
                 if self.siphon >= 5 and self.hp < self.max_hp:
                     self.siphon = 0
                     self.hp += 1
-                    self.events.append(Ev(EV_HEAL, self.px(), self.feet()[1] + 1, 0, 0))
-        elif f.kind == FOE_GHOUL:
+                    self.events.append(Ev(What.heal(), self.px(), self.feet()[1] + 1))
+        elif f.kind == FoeKind.ghoul:
             self.ghoul_sm.current = f.state
             _ = self.ghoul_sm.fire(E_HIT)
             f.state = self.ghoul_sm.current
             f.t = 0
-            f.hurt_ticks = 20 if attack == ATK_KICK else 14
+            f.hurt_ticks = 20 if attack == Strike.kick else 14
             self.chars[f.ch].vel = Vec2(kb_x, kb_y)
             self.chars[f.ch].on_ground = False
-        elif f.kind == FOE_WIZARD:
+        elif f.kind == FoeKind.wizard:
             self.wizard_sm.current = f.state
             _ = self.wizard_sm.fire(E_HIT)
             f.state = self.wizard_sm.current
@@ -907,9 +1069,9 @@ struct Ember(Movable):
             f.hurt_ticks = 16
         else:
             f.pain += dmg
-            if f.phase == 0 and hl.hp <= foe_def(FOE_SERAPH).hp // 2:
+            if f.phase == 0 and hl.hp <= foe_def(FoeKind.seraph).hp // 2:
                 f.phase = 1
-                self.events.append(Ev(EV_PHASE, c[0], c[1], 0, 0))
+                self.events.append(Ev(What.phase(), c[0], c[1]))
             if f.pain >= 9 and f.state != S_STAGGER:
                 f.pain = 0
                 self.seraph_sm.current = f.state
@@ -917,7 +1079,7 @@ struct Ember(Movable):
                 f.state = self.seraph_sm.current
                 f.t = 0
                 pl.vel = Vec2(0, 0)
-                self.events.append(Ev(EV_STAGGER, c[0], c[1], 0, 0))
+                self.events.append(Ev(What.stagger(), c[0], c[1]))
         self.ents.set(e, f)
         self.ents.set(e, pl)
         self.ents.set(e, hl)
@@ -925,7 +1087,7 @@ struct Ember(Movable):
     def _drop(mut self, at: Vec2, n: Int) raises:
         """Embers: light circles that bounce (restitution 0.45), slide little (friction 0.8) and lose speed in the air
         (linear damping 0.6), so they scatter about a metre and come to rest in under a second."""
-        var count = n + (n // 2 if self.boons[BOON_MAGNET] > 0 else 0)
+        var count = n + (n // 2 if self.boons[Boon.magnet.code()] > 0 else 0)
         for _ in range(count):
             var b = self.w.add_circle(at, 0.16, MOTION_DYNAMIC, 0.5)
             self.w.set_filter(b, CAT_EMBER, 0)
@@ -938,7 +1100,7 @@ struct Ember(Movable):
             _ = self.ents.spawn1(Bit(b, 0, 1))
 
     def _hurt(mut self, dmg: Int, from_x: Real) raises:
-        if self.invuln > 0 or self.state == P_DASH or self.state == P_DEAD:
+        if self.invuln > 0 or self.state == PlayerState.dash or self.state == PlayerState.dead:
             return
         self.hp -= dmg
         self.hits_taken += 1
@@ -947,17 +1109,17 @@ struct Ember(Movable):
         var away = Real(1) if f[0] >= from_x else Real(-1)
         self.pc.vel = Vec2(away * 9, 9)
         self.pc.on_ground = False
-        self.state = P_HURT
+        self.state = PlayerState.hurt
         self.state_t = 0
-        self.events.append(Ev(EV_HURT, f[0], f[1] + 1.1, Real(self.hp), dmg))
+        self.events.append(Ev(What.hurt(), f[0], f[1] + 1.1))
         if self.hp <= 0:
             self.hp = 0
-            self.state = P_DEAD
-            self.phase = PH_DEAD
+            self.state = PlayerState.dead
+            self.phase = Phase.dead
             self.phase_t = 0
             self.profile.embers += self.embers
             self.profile.runs += 1
-            self.events.append(Ev(EV_DIE, f[0], f[1] + 1.1, 0, 0))
+            self.events.append(Ev(What.die(), f[0], f[1] + 1.1))
 
     # ---- enemies -------------------------------------------------------------------------------------------------
 
@@ -990,8 +1152,8 @@ struct Ember(Movable):
         var m = self.senses.memory[obs][i]
         return (True, self.ticks - m.tick <= 4, Vec2(m.pos[0], m.pos[2]))
 
-    def _touch(mut self, kind: Int, pos: Vec2, dmg: Int) raises:
-        if self.invuln > 0 or self.state == P_DASH:
+    def _touch(mut self, kind: FoeKind, pos: Vec2, dmg: Int) raises:
+        if self.invuln > 0 or self.state == PlayerState.dash:
             return
         if distance(self.pc.shape(), foe_shape(kind, pos)).overlap:
             self._hurt(dmg, pos[0])
@@ -1016,7 +1178,7 @@ struct Ember(Movable):
                 f.stuck = 0
             if k[1]:
                 ev = E_SEE
-                self.events.append(Ev(EV_ALERT, x, ch.pos[1] + 1.6, 0, FOE_GHOUL))
+                self.events.append(Ev(What.alert(), x, ch.pos[1] + 1.6))
             elif k[0]:
                 ev = E_SEE  # heard something
         elif f.state == G_ALERT:
@@ -1039,7 +1201,7 @@ struct Ember(Movable):
         elif f.state == G_WINDUP:
             if f.t >= 16:
                 ev = E_READY
-                self.events.append(Ev(EV_LUNGE, x, ch.pos[1], 0, 0))
+                self.events.append(Ev(What.lunge(), x, ch.pos[1]))
         elif f.state == G_LUNGE:
             ch.vel = Vec2(Real(f.facing) * 15, ch.vel[1])
             wish = Real(f.facing)
@@ -1093,7 +1255,7 @@ struct Ember(Movable):
         var l = len2(dir)
         if l < 1e-4:
             return
-        _ = self.ents.spawn2(Place(at, dir * (speed / l)), Shot(1, 240, 1))
+        _ = self.ents.spawn2(Place(at, dir * (speed / l)), Shot(True, 240, 1))
 
     def _wizard(mut self, e: Entity) raises:
         var f = self.ents.get[Foe](e)
@@ -1113,7 +1275,7 @@ struct Ember(Movable):
                 ev = E_NEAR
             elif k[1]:
                 ev = E_SEE
-                self.events.append(Ev(EV_CAST, c[0], c[1], 0, 0))
+                self.events.append(Ev(What.cast(), c[0], c[1]))
         elif f.state == W_CAST:
             if near:
                 ev = E_NEAR
@@ -1125,25 +1287,25 @@ struct Ember(Movable):
                 if room_tier(self.room.index) >= 3:
                     self._fire(hand, Vec2(aim[0] - aim[1] * 0.3, aim[1] + aim[0] * 0.3), 9.5)
                     self._fire(hand, Vec2(aim[0] + aim[1] * 0.3, aim[1] - aim[0] * 0.3), 9.5)
-                self.events.append(Ev(EV_SHOOT, hand[0], hand[1], 0, 0))
+                self.events.append(Ev(What.shoot(), hand[0], hand[1]))
         elif f.state == W_COOL:
             if near:
                 ev = E_NEAR
             elif f.t >= 54:
                 if k[1]:
                     ev = E_SEE
-                    self.events.append(Ev(EV_CAST, c[0], c[1], 0, 0))
+                    self.events.append(Ev(What.cast(), c[0], c[1]))
                 else:
                     ev = E_LOST
         elif f.state == W_OUT:
             if f.t == 1:
-                self.events.append(Ev(EV_BLINK, c[0], c[1], 0, 0))
+                self.events.append(Ev(What.blink(), c[0], c[1]))
             if f.t >= 12:
                 ev = E_DONE
                 pl.pos = self._blink_to(pl.pos)
                 f.cool = 300  # five seconds in which it can be caught
                 var c2 = foe_centre(f.kind, pl.pos)
-                self.events.append(Ev(EV_BLINK, c2[0], c2[1], 0, 1))
+                self.events.append(Ev(What.blink(), c2[0], c2[1]))
         elif f.state == W_IN:
             if f.t >= 14:
                 ev = E_READY
@@ -1174,7 +1336,7 @@ struct Ember(Movable):
             var side = Real(-7) if pl.pos[0] < pc[0] else Real(7)
             var goal = Vec2(pc[0] + side, floor + 8.5)
             goal[0] = max(Real(5), min(goal[0], Real(self.room.width) - 5))
-            var speed = foe_def(FOE_SERAPH).speed * (Real(1.3) if fast else Real(1))
+            var speed = foe_def(FoeKind.seraph).speed * (Real(1.3) if fast else Real(1))
             var steer = arrive(Vec3(pl.pos[0], pl.pos[1], 0, 0), Vec3(pl.vel[0], pl.vel[1], 0, 0), Vec3(goal[0], goal[1], 0, 0), speed, 4)
             pl.vel = pl.vel + Vec2(steer[0], steer[1]) * (4 * TICK)
             pl.pos = pl.pos + pl.vel * TICK
@@ -1187,7 +1349,7 @@ struct Ember(Movable):
                 if f.cool <= 0:
                     var burst = range_i(self.ai_rng, 0, 100) < 45
                     ev = E_SEE if burst else E_NEAR
-                    self.events.append(Ev(EV_TELEGRAPH, pl.pos[0], pl.pos[1], 0, 1 if burst else 0))
+                    self.events.append(Ev(What.telegraph(burst), pl.pos[0], pl.pos[1]))
         elif f.state == S_SWOOP_WIND:
             pl.vel = pl.vel * 0.9
             pl.pos = pl.pos + pl.vel * TICK
@@ -1199,7 +1361,7 @@ struct Ember(Movable):
                 var l = max(len2(d), Real(0.01))
                 pl.vel = d * (Real(26 if fast else 22) / l)
                 f.facing = 1 if d[0] > 0 else -1
-                self.events.append(Ev(EV_SWOOP, pl.pos[0], pl.pos[1], 0, 0))
+                self.events.append(Ev(What.swoop(), pl.pos[0], pl.pos[1]))
         elif f.state == S_SWOOP:
             pl.pos = pl.pos + pl.vel * TICK
             if f.t >= 44 or pl.pos[1] < floor + 1.7 or pl.pos[0] < 3 or pl.pos[0] > Real(self.room.width) - 3:
@@ -1217,7 +1379,7 @@ struct Ember(Movable):
                 for j in range(n):
                     var a = Real(j) * (Real(6.2831853) / Real(n)) + off
                     self._fire(pl.pos, Vec2(cos(a), sin(a)), 7.5)
-                self.events.append(Ev(EV_BURST, pl.pos[0], pl.pos[1], 0, n))
+                self.events.append(Ev(What.burst(), pl.pos[0], pl.pos[1]))
             if f.t >= (30 if fast else 12):
                 ev = E_DONE
                 f.cool = 70 if fast else 110
@@ -1228,7 +1390,7 @@ struct Ember(Movable):
                 pl.pos = pl.pos + pl.vel * TICK
                 if pl.pos[1] <= floor + 1.5:
                     pl.pos = Vec2(pl.pos[0], floor + 1.5)
-                    self.events.append(Ev(EV_LAND, pl.pos[0], floor, 20, 1))
+                    self.events.append(Ev(What.land(20, True), pl.pos[0], floor))
             if f.t >= 110:
                 ev = E_RECOVERED
                 pl.vel = Vec2(0, 5)
@@ -1252,21 +1414,21 @@ struct Ember(Movable):
             var step = pl.vel * TICK
             var h = raycast(self.w, pl.pos, step, 0, -1, True, False)
             if h.hit or s.life <= 0:
-                self.events.append(Ev(EV_SHOT_END, pl.pos[0], pl.pos[1], 0, s.team))
+                self.events.append(Ev(What.shot_end(s.hostile), pl.pos[0], pl.pos[1]))
                 self.cmd.despawn(e)
                 continue
             pl.pos = pl.pos + step
             var ball = Poly2.circle(pl.pos, 0.32)
             var spent = False
-            if s.team == 1:
-                if self.invuln == 0 and self.state != P_DASH and distance(ball, body).overlap:
+            if s.hostile:
+                if self.invuln == 0 and self.state != PlayerState.dash and distance(ball, body).overlap:
                     spent = True
                     self._hurt(s.damage, pl.pos[0] - pl.vel[0])
             else:
                 for fe in self.foes():
                     if distance(ball, foe_shape(self.ents.get[Foe](fe).kind, self.ents.get[Place](fe).pos)).overlap:
                         spent = True
-                        self._damage(fe, s.damage, Real(_sign(pl.vel[0])) * 6, 4, ATK_PALM)
+                        self._damage(fe, s.damage, Real(_sign(pl.vel[0])) * 6, 4, Strike.palm)
                         break
             if spent:
                 self.cmd.despawn(e)
@@ -1277,7 +1439,7 @@ struct Ember(Movable):
     def _bits(mut self) raises:
         """Bit: embers near the player fly to it and are collected."""
         var c = self.pc.pos
-        var reach = Real(8) if self.boons[BOON_MAGNET] > 0 else Real(4.5)
+        var reach = Real(8) if self.boons[Boon.magnet.code()] > 0 else Real(4.5)
         for e in self.bits():
             var b = self.ents.get[Bit](e)
             b.age += 1
@@ -1287,7 +1449,7 @@ struct Ember(Movable):
             if b.age > 24 and l < 0.9:
                 self.w.remove_body(b.body)
                 self.embers += b.value
-                self.events.append(Ev(EV_EMBER, p[0], p[1], 0, self.embers))
+                self.events.append(Ev(What.ember(), p[0], p[1]))
                 self.cmd.despawn(e)
                 continue
             if b.age > 24 and l < reach:
@@ -1311,32 +1473,35 @@ struct Ember(Movable):
     def _offer(mut self) raises:
         """Three different boons for this room, drawn from a weighted table with the room's own seed."""
         var table = LootTable()
-        for b in range(BOON_COUNT):
+        var all = Boon.all()
+        for b in all:
+            var taken = self.boons[b.code()]
             var weight = 10
-            if b == BOON_VIGOR:
+            if b == Boon.vigor:
                 weight = 14
-            if (b == BOON_FEATHER and self.boons[b] >= 1) or (b == BOON_BOLT and self.boons[b] >= 1) or (b == BOON_THORNS and self.boons[b] >= 1) or (b == BOON_MAGNET and self.boons[b] >= 1) or (b == BOON_SWIFT and self.boons[b] >= 2):
+            if (taken >= 1 and (b == .feather or b == .bolt or b == .thorns or b == .magnet)) or (taken >= 2 and b == .swift):
                 weight = 0  # taken as often as it helps
-            table.add(b, weight)
+            table.add(b.code(), weight)
         self.offer.clear()
         var seed = sub_seed(self.seed, self.room.index, PURPOSE_BOONS)
         for pair in table.roll(seed, 24):
-            if not (pair[0] in self.offer):
-                self.offer.append(pair[0])
+            var b = all[pair[0]]
+            if not (b in self.offer):
+                self.offer.append(b)
             if len(self.offer) == 3:
                 break
         self.pick = 0
         self.pick_axis = 0
 
-    def take_boon(mut self, b: Int) raises:
-        self.boons[b] += 1
-        if b == BOON_VIGOR:
+    def take_boon(mut self, b: Boon) raises:
+        self.boons[b.code()] += 1
+        if b == Boon.vigor:
             self.max_hp += 1
             self.hp = min(self.hp + 1, self.max_hp)
-        if b == BOON_FEATHER:
+        if b == Boon.feather:
             self.pc.cfg.jump.max_jumps += 1
             self.pc.jump.cfg.max_jumps += 1
-        self.events.append(Ev(EV_BOON, self.px(), self.feet()[1] + 2, 0, b))
+        self.events.append(Ev(What.boon(), self.px(), self.feet()[1] + 2))
 
     def _boon_phase(mut self, pad: Pad) raises:
         self.phase_t += 1
@@ -1346,7 +1511,7 @@ struct Ember(Movable):
         self.pick_axis = axis
         if self.phase_t > 20 and (pad.attack or pad.jump):
             self.take_boon(self.offer[self.pick])
-            self.phase = PH_PLAY
+            self.phase = Phase.play
             self.phase_t = 0
 
     def talk_done(mut self) raises:
@@ -1354,19 +1519,19 @@ struct Ember(Movable):
         (hearts refilled), 2 wager (a heart given up for a boon to choose)."""
         var gift = self.flags.get(self.flags.find("gift"))
         self.flags.set(self.flags.find("met_keeper"), 1)
-        self.phase = PH_PLAY
+        self.phase = Phase.play
         self.phase_t = 0
         if gift == 1:
             self.flags.set(self.flags.find("rested"), self.flags.get(self.flags.find("rested")) + 1)
             if self.hp < self.max_hp:
                 self.hp = self.max_hp
-                self.events.append(Ev(EV_HEAL, self.px(), self.feet()[1] + 1, 0, 0))
+                self.events.append(Ev(What.heal(), self.px(), self.feet()[1] + 1))
         elif gift == 2 and self.max_hp > 2:
             self.flags.set(self.flags.find("wagered"), self.flags.get(self.flags.find("wagered")) + 1)
             self.max_hp -= 1
             self.hp = min(self.hp, self.max_hp)
             self._offer()
-            self.phase = PH_BOON
+            self.phase = Phase.boon
 
     def near_keeper(self) -> Bool:
         return self.room.keeper_x >= 0 and abs(self.px() - self.room.keeper_x) < 2.6 and self.pc.on_ground
@@ -1377,13 +1542,13 @@ struct Ember(Movable):
     def tick(mut self, pad: Pad) raises:
         """One fixed tick of 1 / 60 s."""
         self.ticks += 1
-        if self.phase == PH_BOON:
+        if self.phase == Phase.boon:
             self._boon_phase(pad)
             return
-        if self.phase == PH_TALK:
+        if self.phase == Phase.talk:
             self.phase_t += 1
             return
-        if self.phase == PH_DEAD or self.phase == PH_WON:
+        if self.phase == Phase.dead or self.phase == Phase.won:
             self.phase_t += 1
             self.w.step(TICK)
             self._bits()
@@ -1395,9 +1560,9 @@ struct Ember(Movable):
         self._fade()
         for e in self.foes():
             var kind = self.ents.get[Foe](e).kind
-            if kind == FOE_GHOUL:
+            if kind == FoeKind.ghoul:
                 self._ghoul(e)
-            elif kind == FOE_WIZARD:
+            elif kind == FoeKind.wizard:
                 self._wizard(e)
             else:
                 self._seraph(e)
@@ -1405,36 +1570,36 @@ struct Ember(Movable):
         self.w.step(TICK)
         self._bits()
         self._sync()
-        if self.phase != PH_PLAY:
+        if self.phase != Phase.play:
             return
         if not self.door_open and self.alive_foes() == 0:
             self.door_open = True
             self.cleared_t = self.ticks
             var f = self.feet()
-            self.events.append(Ev(EV_CLEAR, f[0], f[1], 0, self.room.index))
-            if self.room.kind == KIND_BOSS:
-                self.phase = PH_WON
+            self.events.append(Ev(What.clear(), f[0], f[1]))
+            if self.room.kind == RoomKind.boss:
+                self.phase = Phase.won
                 self.phase_t = 0
                 self.profile.wins += 1
                 self.profile.runs += 1
                 self.profile.embers += self.embers + len(self.bits())
-                self.events.append(Ev(EV_WIN, f[0], f[1], 0, 0))
+                self.events.append(Ev(What.win(), f[0], f[1]))
                 return
-        if self.cleared_t >= 0 and self.room.kind == KIND_COMBAT and self.ticks - self.cleared_t == 50:
+        if self.cleared_t >= 0 and self.room.kind == RoomKind.combat and self.ticks - self.cleared_t == 50:
             self._offer()
-            self.phase = PH_BOON
+            self.phase = Phase.boon
             self.phase_t = 0
             return
-        if pad.up and self.near_keeper() and self.state == P_FREE:
-            self.phase = PH_TALK
+        if pad.up and self.near_keeper() and self.state == PlayerState.free:
+            self.phase = Phase.talk
             self.phase_t = 0
             self.flags.set(self.flags.find("gift"), 0)
             self.flags.set(self.flags.find("hurt"), self.max_hp - self.hp)
             self.flags.set(self.flags.find("hearts"), self.max_hp)
             self.flags.set(self.flags.find("wins"), self.profile.wins)
-            self.events.append(Ev(EV_TALK, self.room.keeper_x, self.feet()[1] + 2, 0, 0))
+            self.events.append(Ev(What.talk(), self.room.keeper_x, self.feet()[1] + 2))
             return
-        if pad.up and self.at_door() and self.state == P_FREE and self.room.index + 1 < RUN_ROOMS:
+        if pad.up and self.at_door() and self.state == PlayerState.free and self.room.index + 1 < RUN_ROOMS:
             self._enter(self.room.index + 1)
 
     def take_events(mut self) -> List[Ev]:
@@ -1457,7 +1622,7 @@ struct Ember(Movable):
         var p = List[ProfileRec]()
         p.append(self.profile)
         w.add[ProfileRec]("profile", p)
-        if self.phase != PH_DEAD and self.phase != PH_WON:
+        if self.phase != Phase.dead and self.phase != Phase.won:
             var r = List[RunRec]()
             r.append(self.run_record())
             w.add[RunRec]("run", r)
@@ -1494,8 +1659,8 @@ struct Ember(Movable):
         var h = UInt64(14695981039346656037)
         var p = self.pc.pos
         for v in [
-            self.ticks, self.phase, self.room.index, Int(p[0] * 1000), Int(p[1] * 1000), Int(self.pc.vel[0] * 1000),
-            Int(self.pc.vel[1] * 1000), self.hp, self.max_hp, self.state, self.state_t, self.attack, self.facing,
+            self.ticks, self.phase.code(), self.room.index, Int(p[0] * 1000), Int(p[1] * 1000), Int(self.pc.vel[0] * 1000),
+            Int(self.pc.vel[1] * 1000), self.hp, self.max_hp, self.state.code(), self.state_t, self.attack.code(), self.facing,
             self.invuln, self.dash_cd, self.embers, self.kills, len(self.shots()), len(self.bits()), self.hits_landed,
             self.hits_taken,
         ]:

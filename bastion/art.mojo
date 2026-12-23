@@ -7,11 +7,11 @@ tower is placed) is dirt road, running on past the entry and the exit. A tower i
 for the archer, red for the cannon, turned toward the enemy it would shoot (the same "first" rule as the game, in
 one of 64 directions, games2d/draw2d.mojo `dir_angle`), with a muzzle flash for three ticks after a shot. Enemies are
 soldiers facing where they walk; the build cursor is the tile frame. Grid row y is drawn at world y = -y."""
-from bastion.bastion import Bastion, GW, GH, ENTRY_X, ENTRY_Y, EXIT_X, EXIT_Y, ARCHER, tower_id, cell_pos
+from bastion.bastion import Bastion, GW, GH, ENTRY_X, ENTRY_Y, EXIT_X, EXIT_Y, TowerKind, tower_id, cell_pos
 from game.scene2d import Scene2D
 from games2d.draw2d import begin, put, dir_angle
 from game.sprite_atlas import SpriteAtlas
-from game.sprites import BLEND_ADD
+from game.sprites import Blend
 from geometry.trig import cos as tcos, sin as tsin
 from geometry.vec import Real, length
 
@@ -82,7 +82,7 @@ def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Scene
             on_path[k] = True
     for y in range(-1, GH + 1):
         for x in range(-2, GW + 2):
-            var road = False
+            var road: Bool
             if x >= 0 and x < GW and y >= 0 and y < GH:
                 road = on_path[y * GW + x]
             else:
@@ -112,12 +112,12 @@ def draw(g: Bastion, art: BastionArt, cursor_x: Int, cursor_y: Int, mut f: Scene
         if best >= 0:
             var e = g.enemies[best]
             ang = dir_angle(Float64(e.pos[0]) - tx, -Float64(e.pos[2]) - ty)
-        var t = put(f, tx, ty, L_UNITS, art.turret[0 if tw.kind == ARCHER else 1], 1)
+        var t = put(f, tx, ty, L_UNITS, art.turret[0 if tw.kind == TowerKind.archer else 1], 1)
         f.sprites[t].angle = ang - HALF_PI  # the turret art points up (+y)
         var fired = tw.ready - g.towers_t.get_int(id, "cooldown")
         if tw.ready > 0 and g.tick_n - fired < 3:
             var s = put(f, tx + 0.45 * Float64(tcos(ang)), ty + 0.45 * Float64(tsin(ang)), L_FX, art.flash)
-            f.sprites[s].blend = BLEND_ADD
+            f.sprites[s].blend = Blend.add
             f.sprites[s].angle = ang - HALF_PI
             f.sprites[s].scale_x = 0.6
             f.sprites[s].scale_y = 0.6

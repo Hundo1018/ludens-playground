@@ -93,7 +93,7 @@ def main() raises:
 
     # 1. Render pass: clear the depth texture to 0.5 with no geometry.
     var enc = device.create_command_encoder("shadow_enc")
-    var rp = enc.begin_render_pass_clear_depth(color_view^, depth_view^, WGPUColor(0.0, 0.0, 0.0, 1.0), Float32(0.5), "shadow_clear")
+    var rp = enc.begin_render_pass_clear_depth(color_view^, depth_view, WGPUColor(0.0, 0.0, 0.0, 1.0), Float32(0.5), "shadow_clear")
     rp^.end()
     # 2. Compute pass: sample once at two references.
     var cpass = enc.begin_compute_pass("shadow_sample")
@@ -109,8 +109,8 @@ def main() raises:
         _ = device.poll(True)
     var raw = request.take()
     var f = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(raw))
-    var lit = Float64(f[0])
-    var dark = Float64(f[1])
+    var lit = Float64(f[unsafe_offset=0])
+    var dark = Float64(f[unsafe_offset=1])
     readback.unmap()
     print("shadow probe: reference 0.25 gives", lit, ", reference 0.75 gives", dark)
     s.almost(lit, 1.0, "reference 0.25 is lit (0.25 <= 0.5 under LessEqual)", tol=1e-6)

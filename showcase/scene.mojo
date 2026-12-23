@@ -14,7 +14,7 @@ Everything follows from the seed and the number of `step` calls: `hash()` is the
 from embed.world import EmbedWorld, EVENT_BEGAN
 from game.draw_item import DrawItem, MAT_PBR, MAT_COLOR
 from game.particles import ParticleSystem
-from game.particles_table import ParticlesRow, particles_default_table, particles_row, PARTICLES_BLEND_ADD
+from game.particles_table import ParticlesRow, particles_default_table, particles_row
 from geometry.quat import Quat
 from geometry.trig import sin, cos
 from geometry.vec import Real, Vec3

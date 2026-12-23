@@ -84,9 +84,9 @@ def main() raises:
         Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0),
     ]
     var shadow = ShadowPass(device, WGPUTextureFormat.Depth32Float)
-    shadow.draw(device, static_items, registry, vp, static_view^, List[Float32]())
+    shadow.draw(device, static_items, registry, vp, static_view, List[Float32]())
     var shadow2 = ShadowPass(device, WGPUTextureFormat.Depth32Float)
-    shadow2.draw(device, skin_items, registry, vp, skin_view^, palette)
+    shadow2.draw(device, skin_items, registry, vp, skin_view, palette)
 
     var out = device.create_buffer(UInt64(16 * 4), WGPUBufferUsage.STORAGE | WGPUBufferUsage.COPY_SRC, label="skin_out")
     var readback = device.create_buffer(UInt64(16 * 4), WGPUBufferUsage.MAP_READ | WGPUBufferUsage.COPY_DST, label="skin_map")
@@ -142,8 +142,8 @@ def main() raises:
     var worst = 0.0
     var box_texels = 0
     for i in range(8):
-        var a = Float64(f[i])
-        var b = Float64(f[8 + i])
+        var a = Float64(f[unsafe_offset=i])
+        var b = Float64(f[unsafe_offset=8 + i])
         var d = abs(a - b)
         if d > worst:
             worst = d

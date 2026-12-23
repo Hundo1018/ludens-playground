@@ -22,7 +22,7 @@ stairs by a breadth-first search over the `Grid` (`grid_next_step`), to be repla
 from procedural.levelgen import bsp_rooms, Grid, Room
 from scheduler.rng import Pcg32, SplitMix64, range_i
 from gameplay.inventory import Inventory, LootTable
-from gameplay.flow import Flags, FLAG_INT
+from gameplay.flow import Flags, FlagKind
 from gameplay.save import SaveWriter, SaveReader
 
 comptime W = 40
@@ -146,9 +146,9 @@ struct Delve(Movable):
         self.combat = Pcg32.seeded(sub_seed(seed, 0, P_COMBAT))
         self.turns = 0
         self.profile = Flags()
-        self.f_runs = self.profile.declare("runs", FLAG_INT)
-        self.f_deepest = self.profile.declare("deepest", FLAG_INT)
-        self.f_kills = self.profile.declare("kills", FLAG_INT)
+        self.f_runs = self.profile.declare("runs", FlagKind.int)
+        self.f_deepest = self.profile.declare("deepest", FlagKind.int)
+        self.f_kills = self.profile.declare("kills", FlagKind.int)
         self.deaths = 0
         self.actors.append(Actor(0, 0, PLAYER_HP, 4, 10, ENERGY))
         self.enter_floor(1)

@@ -23,11 +23,9 @@ from game.scene2d import Scene2D
 from game.cue import SoundCue
 from ui.draw import Color, DrawList
 from ui.geom import Rect
-from ember.level import RUN_ROOMS, KIND_SHRINE, KIND_BOSS, room_kind, FOE_SERAPH
+from ember.level import RUN_ROOMS, RoomKind, room_kind, FoeKind
 from ember.ember import (
-    Ember, Pad, ProfileRec, Health, Foe, foe_def, TICK, PH_PLAY, PH_BOON, PH_TALK, PH_DEAD, PH_WON, P_FREE,
-    BOON_COUNT, BOON_VIGOR, BOON_FURY, BOON_SWIFT, BOON_FEATHER, BOON_SIPHON, BOON_BOLT, BOON_THORNS, BOON_MAGNET,
-    EV_ROOM,
+    Ember, Pad, ProfileRec, Health, Foe, foe_def, TICK, Phase, Boon, What,
 )
 from ember.stage import Stage, Art, StageLight, Snd, PPU, SND_UI_MOVE, SND_UI_PICK, SND_TALK, SND_COUNT
 from ember.keeper import Keeper
@@ -74,40 +72,44 @@ bind restart pad:b9
 """
 
 
-def boon_name(b: Int) -> String:
-    if b == BOON_VIGOR:
-        return "活力"
-    if b == BOON_FURY:
-        return "怒意"
-    if b == BOON_SWIFT:
-        return "迅捷"
-    if b == BOON_FEATHER:
-        return "輕羽"
-    if b == BOON_SIPHON:
-        return "汲取"
-    if b == BOON_BOLT:
-        return "掌雷"
-    if b == BOON_THORNS:
-        return "荊棘"
-    return "引燼"
+def boon_name(b: Boon) -> String:
+    match b:
+        case .vigor:
+            return "活力"
+        case .fury:
+            return "怒意"
+        case .swift:
+            return "迅捷"
+        case .feather:
+            return "輕羽"
+        case .siphon:
+            return "汲取"
+        case .bolt:
+            return "掌雷"
+        case .thorns:
+            return "荊棘"
+        case .magnet:
+            return "引燼"
 
 
-def boon_text(b: Int) -> String:
-    if b == BOON_VIGOR:
-        return "多一顆心，並且補滿。"
-    if b == BOON_FURY:
-        return "上踢與下墜踢的傷害加一。"
-    if b == BOON_SWIFT:
-        return "衝刺更快可以再用。"
-    if b == BOON_FEATHER:
-        return "空中可以多跳一次。"
-    if b == BOON_SIPHON:
-        return "每擊殺五個敵人回復一顆心。"
-    if b == BOON_BOLT:
-        return "掌擊會射出一道光彈。"
-    if b == BOON_THORNS:
-        return "衝刺穿過敵人時會傷到它。"
-    return "更遠的餘燼會飛過來，掉落也更多。"
+def boon_text(b: Boon) -> String:
+    match b:
+        case .vigor:
+            return "多一顆心，並且補滿。"
+        case .fury:
+            return "上踢與下墜踢的傷害加一。"
+        case .swift:
+            return "衝刺更快可以再用。"
+        case .feather:
+            return "空中可以多跳一次。"
+        case .siphon:
+            return "每擊殺五個敵人回復一顆心。"
+        case .bolt:
+            return "掌擊會射出一道光彈。"
+        case .thorns:
+            return "衝刺穿過敵人時會傷到它。"
+        case .magnet:
+            return "更遠的餘燼會飛過來，掉落也更多。"
 
 
 def _lead(b: UInt8) -> Bool:
@@ -227,7 +229,7 @@ struct EmberMode(GameMode):
 
     def _events(mut self) raises:
         for ev in self.game.take_events():
-            if ev.kind == EV_ROOM:
+            if ev.what == What.room():
                 self.save_due = True
             self.stage.on_event(ev, self.game)
 
@@ -238,7 +240,7 @@ struct EmberMode(GameMode):
         """One real tick: the rules as often as the time control says, then the stage."""
         self.real_ticks += 1
         var n = self.stage.time.advance(1)
-        if self.game.phase == PH_TALK or self.game.phase == PH_BOON:
+        if self.game.phase == Phase.talk or self.game.phase == Phase.boon:
             n = 1  # menus do not wait for a hitstop
         for _ in range(n):
             var pad = Pad(self.move_x, self.move_y < -0.5, self.move_y > 0.5, self.want_jump, self.jump_held, self.want_attack, self.want_dash)
@@ -248,7 +250,7 @@ struct EmberMode(GameMode):
             self.want_attack = False
             self.want_dash = False
             self.rules_ticks += 1
-            if self.game.phase == PH_TALK:
+            if self.game.phase == Phase.talk:
                 var axis = 0
                 if pad.down:
                     axis = 1
@@ -267,9 +269,9 @@ struct EmberMode(GameMode):
                 var was_talk = self.game.phase
                 var pick = self.game.pick
                 self.game.tick(pad)
-                if self.game.phase == PH_TALK and was_talk != PH_TALK:
+                if self.game.phase == Phase.talk and was_talk != Phase.talk:
                     self.keeper.begin(self.game.flags)
-                if self.game.phase == PH_BOON and self.game.pick != pick:
+                if self.game.phase == Phase.boon and self.game.pick != pick:
                     self.stage.sounds.append(Snd(SND_UI_MOVE, self.game.pc.pos[0], self.game.pc.pos[1], 0))
             self._events()
         self.stage.tick(self.game)
@@ -289,7 +291,7 @@ struct EmberMode(GameMode):
         self.move_x = Real(input.x("move"))
         self.move_y = Real(input.y("move"))
         self.jump_held = input.down("jump")
-        var over = self.game.phase == PH_DEAD or self.game.phase == PH_WON
+        var over = self.game.phase == Phase.dead or self.game.phase == Phase.won
         if input.pressed("restart") or (over and self.game.phase_t > 150 and (self.want_attack or self.want_jump or self.attract)):
             self.restart(self.seed + 1)
             self.save_due = True
@@ -388,7 +390,7 @@ struct EmberMode(GameMode):
         return (
             '{"seed":' + String(self.seed) + ',"rules_ticks":' + String(self.rules_ticks)
             + ',"real_ticks":' + String(self.real_ticks) + ',"room":' + String(self.game.room.index)
-            + ',"phase":' + String(self.game.phase) + ',"hp":' + String(self.game.hp)
+            + ',"phase":' + String(self.game.phase.code()) + ',"hp":' + String(self.game.hp)
             + ',"embers":' + String(self.game.embers) + ',"kills":' + String(self.game.kills)
             + ',"feet":[' + String(Float64(f[0])) + "," + String(Float64(f[1])) + "]"
             + ',"attract":' + ("true" if self.attract else "false") + ',"hash":"' + String(self.hash()) + '"}'
@@ -456,9 +458,9 @@ struct EmberMode(GameMode):
             var x = width * 0.5 + (Float32(i) - Float32(RUN_ROOMS) * 0.5) * 26 * s
             var kind = room_kind(i)
             var col = Color(0.8, 0.75, 0.9, 0.9)
-            if kind == KIND_SHRINE:
+            if kind == RoomKind.shrine:
                 col = Color(0.4, 0.8, 1.0, 0.9)
-            elif kind == KIND_BOSS:
+            elif kind == RoomKind.boss:
                 col = Color(1.0, 0.3, 0.25, 0.9)
             if i > self.game.room.index:
                 col = Color(col.r * 0.35, col.g * 0.35, col.b * 0.35, 0.8)
@@ -466,29 +468,30 @@ struct EmberMode(GameMode):
             dl.fill(Rect(x - big * 0.5 * s, (22 - big * 0.5) * s, (14 + big) * s, (14 + big) * s), col)
         # boons taken
         var by = Float32(22)
-        for b in range(BOON_COUNT):
-            if self.game.boons[b] > 0:
+        for b in Boon.all():
+            var taken = self.game.boons[b.code()]
+            if taken > 0:
                 var label = boon_name(b)
-                if self.game.boons[b] > 1:
-                    label = label + " x" + String(self.game.boons[b])
+                if taken > 1:
+                    label = label + " x" + String(taken)
                 dl.text(Rect(width - 170 * s, by * s, 160 * s, 20 * s), label, Color(1.0, 0.82, 0.4, 0.95), 15 * s)
                 by += 20
         # the seraph
-        if self.game.room.kind == KIND_BOSS and g_ != PH_WON:
+        if self.game.room.kind == RoomKind.boss and g_ != Phase.won:
             for e in self.game.foes():
-                if self.game.ents.get[Foe](e).kind == FOE_SERAPH:
-                    var ratio = Float32(self.game.ents.get[Health](e).hp) / Float32(foe_def(FOE_SERAPH).hp)
+                if self.game.ents.get[Foe](e).kind == FoeKind.seraph:
+                    var ratio = Float32(self.game.ents.get[Health](e).hp) / Float32(foe_def(FoeKind.seraph).hp)
                     var bw = 560 * s
                     dl.fill(Rect(width * 0.5 - bw * 0.5 - 3 * s, height - 54 * s, bw + 6 * s, 18 * s), Color(0.05, 0.04, 0.07, 0.9))
                     dl.fill(Rect(width * 0.5 - bw * 0.5, height - 51 * s, bw * ratio, 12 * s), Color(1.0, 0.8, 0.5, 1.0) if ratio > 0.5 else Color(1.0, 0.25, 0.2, 1.0))
                     dl.text(Rect(width * 0.5 - bw * 0.5, height - 78 * s, bw, 20 * s), "熾天使", white, 16 * s)
-        if self.game.room.index == 0 and g_ == PH_PLAY:
+        if self.game.room.index == 0 and g_ == Phase.play:
             dl.text(Rect(24 * s, height - 40 * s, 900 * s, 22 * s), "A D 移動　K 跳（可二段）　J 攻擊　L 衝刺　W 進門、交談　S 下平台", dim, 16 * s)
-        if g_ == PH_PLAY and self.game.at_door() and self.game.room.index + 1 < RUN_ROOMS:
+        if g_ == Phase.play and self.game.at_door() and self.game.room.index + 1 < RUN_ROOMS:
             dl.text(Rect(width * 0.5 - 60 * s, height * 0.5 + 40 * s, 200 * s, 22 * s), "W　往下一間", white, 18 * s)
-        if g_ == PH_PLAY and self.game.near_keeper():
+        if g_ == Phase.play and self.game.near_keeper():
             dl.text(Rect(width * 0.5 - 60 * s, height * 0.5 + 40 * s, 200 * s, 22 * s), "W　交談", white, 18 * s)
-        if g_ == PH_BOON:
+        if g_ == Phase.boon:
             dl.fill(Rect(0, 0, width, height), Color(0.02, 0.01, 0.04, 0.55))
             dl.text(Rect(width * 0.5 - 150 * s, 150 * s, 400 * s, 30 * s), "死者留下的禮物", white, 24 * s)
             var n = len(self.game.offer)
@@ -505,7 +508,7 @@ struct EmberMode(GameMode):
                     dl.text(Rect(x + 18 * s, ly * s - lift, cw - 36 * s, 22 * s), line, white, 16 * s)
                     ly += 24
             dl.text(Rect(width * 0.5 - 130 * s, 520 * s, 400 * s, 22 * s), "A D 選擇　J 拿取", dim, 16 * s)
-        if g_ == PH_TALK:
+        if g_ == Phase.talk:
             var bw = 880 * s
             var x = width * 0.5 - bw * 0.5
             var y = height - 230 * s
@@ -527,9 +530,9 @@ struct EmberMode(GameMode):
                     oy += 22 * s
                 if len(opts) == 0:
                     dl.text(Rect(x + bw - 120 * s, y + 160 * s, 110 * s, 20 * s), "J　繼續", dim, 15 * s)
-        if g_ == PH_DEAD or g_ == PH_WON:
+        if g_ == Phase.dead or g_ == Phase.won:
             var a = min(Float32(1), Float32(self.game.phase_t) / 90)
-            var title = "餘燼熄了" if g_ == PH_DEAD else "正殿終於暗了"
+            var title = "餘燼熄了" if g_ == Phase.dead else "正殿終於暗了"
             dl.text(Rect(width * 0.5 - 230 * s, 250 * s, 700 * s, 40 * s), title, Color(1.0, 0.85, 0.6, a), 34 * s)
             var stats = "第 " + String(self.game.room.index + 1) + " / " + String(RUN_ROOMS) + " 間　擊殺 " + String(self.game.kills) + "　已存餘燼 " + String(self.game.profile.embers)
             dl.text(Rect(width * 0.5 - 230 * s, 310 * s, 700 * s, 24 * s), stats, Color(0.85, 0.8, 0.9, a), 18 * s)

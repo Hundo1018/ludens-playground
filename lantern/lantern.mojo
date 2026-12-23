@@ -71,7 +71,7 @@ struct Lantern(Movable):
         self.flags = Flags()
         self.script = parse(SCRIPT, "lantern", self.flags)
         self.script.graph.validate(self.flags)
-        self.st = self.script.graph.start(self.script.start_of("start"))
+        self.st = self.script.graph.start(self.script.start_of("start").value())
         self.seen = List[Bool](length=len(self.script.graph.nodes), fill=False)
         self.seen[self.st.node] = True
         self.steps = 0
@@ -85,7 +85,7 @@ struct Lantern(Movable):
 
     def issues(self) -> List[DialogueIssue]:
         var starts = List[Int]()
-        starts.append(self.script.start_of("start"))
+        starts.append(self.script.start_of("start").value())
         var keys = List[Int]()
         from gameplay.loc_keys import loc_id
         for k in self.script.keys:
@@ -121,8 +121,8 @@ struct Lantern(Movable):
         """Which ending was reached ("" while playing): keeper, boat or fog, by the last section read."""
         if not self.st.done:
             return String()
-        return String("keeper") if self.seen[self.script.start_of("keeper")] else (
-            String("fog") if self.seen[self.script.start_of("fog")] else String("boat"))
+        return String("keeper") if self.seen[self.script.start_of("keeper").value()] else (
+            String("fog") if self.seen[self.script.start_of("fog").value()] else String("boat"))
 
     def save(self) -> List[UInt8]:
         var w = SaveWriter()

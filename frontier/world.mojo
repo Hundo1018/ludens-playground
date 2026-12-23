@@ -21,7 +21,7 @@ from embed.ragdoll import EmbedRagdoll, RagdollSpec, RAG_SPHERE
 from game.draw_item import DrawItem
 from game.intent import Intent
 from gameplay.camera_rig import SpringArm
-from gameplay.large_world import WorldPartition, WorldPos, BodySpec, SPEC_BOX, SPEC_SPHERE, EV_LOAD
+from gameplay.large_world import WorldPartition, WorldPos, BodySpec, BodyShape, CellChange
 from gameplay.phys_character import DynamicCharacter
 from geometry.quat import Quat
 from geometry.trig import sin, cos
@@ -47,11 +47,29 @@ comptime UNLOAD_R: Float64 = 72.0
 comptime STREAM_TICKS = 10  # the partition is updated every this many ticks
 comptime HUB_HALF: Float64 = 48.0
 
-comptime ZONE_HUB = 0
-comptime ZONE_QUARRY = 1  # +x, -z
-comptime ZONE_CAMP = 2  # -x, -z
-comptime ZONE_TOWN = 3  # +x, +z
-comptime ZONE_TRAINING = 4  # -x, +z
+
+enum Zone(Equatable, ImplicitlyCopyable, Writable):
+    """The hub in the middle and the four quadrants. `code` is the number `STAT_ZONE` reports."""
+
+    case hub
+    case quarry  # +x, -z
+    case camp  # -x, -z
+    case town  # +x, +z
+    case training  # -x, +z
+
+    def code(self) -> Int:
+        match self:
+            case .hub:
+                return 0
+            case .quarry:
+                return 1
+            case .camp:
+                return 2
+            case .town:
+                return 3
+            case .training:
+                return 4
+
 
 comptime PLAYER_SPEED: Real = 9.0
 comptime JUMP_IMPULSE: Real = 390.0
@@ -107,12 +125,12 @@ comptime STAT_FLAG_PIN_UM = 20  # B3: the largest move of a pinned vertex, micro
 comptime FNV_PRIME = UInt64(0x100000001B3)
 
 
-def zone_of(x: Float64, z: Float64) -> Int:
+def zone_of(x: Float64, z: Float64) -> Zone:
     if abs(x) < HUB_HALF and abs(z) < HUB_HALF:
-        return ZONE_HUB
+        return Zone.hub
     if z < 0:
-        return ZONE_QUARRY if x >= 0 else ZONE_CAMP
-    return ZONE_TOWN if x >= 0 else ZONE_TRAINING
+        return Zone.quarry if x >= 0 else Zone.camp
+    return Zone.town if x >= 0 else Zone.training
 
 
 def goal_point(i: Int) -> Vec3:
@@ -126,16 +144,18 @@ def goal_point(i: Int) -> Vec3:
     return Vec3(-112.0, 0.0, 112.0, 0.0)
 
 
-def zone_name(zone: Int) -> String:
-    if zone == ZONE_QUARRY:
-        return "QUARRY"
-    if zone == ZONE_CAMP:
-        return "CAMP"
-    if zone == ZONE_TOWN:
-        return "TOWN"
-    if zone == ZONE_TRAINING:
-        return "TRAINING"
-    return "HUB"
+def zone_name(zone: Zone) -> String:
+    match zone:
+        case .quarry:
+            return "QUARRY"
+        case .camp:
+            return "CAMP"
+        case .town:
+            return "TOWN"
+        case .training:
+            return "TRAINING"
+        case .hub:
+            return "HUB"
 
 
 # V1-V3: the texture layers the page loads (app/host.mojo uploads them; assets/manifest.toml lists the sources). Every
@@ -174,16 +194,18 @@ def building_layer(x: Real, z: Real) -> Int:
     return LAYER_PLASTER
 
 
-def zone_color(zone: Int) -> Vec3:
-    if zone == ZONE_QUARRY:
-        return Vec3(0.55, 0.52, 0.48, 0.0)
-    if zone == ZONE_CAMP:
-        return Vec3(0.42, 0.58, 0.36, 0.0)
-    if zone == ZONE_TOWN:
-        return Vec3(0.56, 0.56, 0.6, 0.0)
-    if zone == ZONE_TRAINING:
-        return Vec3(0.7, 0.62, 0.42, 0.0)
-    return Vec3(0.36, 0.5, 0.62, 0.0)
+def zone_color(zone: Zone) -> Vec3:
+    match zone:
+        case .quarry:
+            return Vec3(0.55, 0.52, 0.48, 0.0)
+        case .camp:
+            return Vec3(0.42, 0.58, 0.36, 0.0)
+        case .town:
+            return Vec3(0.56, 0.56, 0.6, 0.0)
+        case .training:
+            return Vec3(0.7, 0.62, 0.42, 0.0)
+        case .hub:
+            return Vec3(0.36, 0.5, 0.62, 0.0)
 
 
 def _mix(h: UInt64, v: UInt64) -> UInt64:
@@ -380,7 +402,7 @@ struct Frontier(Movable):
 
     # ------------------------------------------------------------------------------------------------- building
 
-    def _spec(mut self, kind: Int, pos: Vec3, half: Vec3, mass: Real, color: Vec3, layer: Int = LAYER_CONCRETE) raises:
+    def _spec(mut self, kind: BodyShape, pos: Vec3, half: Vec3, mass: Real, color: Vec3, layer: Int = LAYER_CONCRETE) raises:
         var is_static = mass == 0
         _ = self.part.add(BodySpec(
             kind, half, mass, is_static, WorldPos(Float64(pos[0]), Float64(pos[1]), Float64(pos[2])),
@@ -400,35 +422,34 @@ struct Frontier(Movable):
         var z0 = Float64(iz) * CELL
         var zone = zone_of(x0 + CELL * 0.5, z0 + CELL * 0.5)
         var rng = cell_rng(self.seed, ix, iz)
-        var base = zone_color(zone)
-        if zone == ZONE_HUB:
+        if zone == Zone.hub:
             # four pillars
             for _ in range(4):
                 var x = Real(cell_span(rng, x0 + 4, x0 + CELL - 4))
                 var z = Real(cell_span(rng, z0 + 4, z0 + CELL - 4))
                 if abs(x) < 6 and abs(z) < 6:
                     continue  # the player starts here
-                self._spec(SPEC_BOX, Vec3(x, 2.0, z, 0.0), Vec3(0.5, 2.0, 0.5, 0.0), 0, Vec3(0.95, 0.95, 1.0, 0.0), LAYER_BLOCKS)
-        elif zone == ZONE_QUARRY:
+                self._spec(BodyShape.box, Vec3(x, 2.0, z, 0.0), Vec3(0.5, 2.0, 0.5, 0.0), 0, Vec3(0.95, 0.95, 1.0, 0.0), LAYER_BLOCKS)
+        elif zone == Zone.quarry:
             # rocks, and stacks of blocks to push over
             for _ in range(5):
                 var s = Real(cell_span(rng, 0.8, 2.2))
-                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), s * 0.7, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(BodyShape.box, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), s * 0.7, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(s, s * 0.7, s * 0.9, 0.0), 0, Vec3(0.85, 0.82, 0.78, 0.0), LAYER_CONCRETE)
             for _ in range(2):
                 var x = Real(cell_span(rng, x0 + 5, x0 + CELL - 5))
                 var z = Real(cell_span(rng, z0 + 5, z0 + CELL - 5))
                 for level in range(3):
-                    self._spec(SPEC_BOX, Vec3(x, 0.5 + Real(level), z, 0.0), Vec3(0.5, 0.5, 0.5, 0.0), 20.0, Vec3(1.0, 0.9, 0.8, 0.0), LAYER_PLANKS)
-        elif zone == ZONE_CAMP:
+                    self._spec(BodyShape.box, Vec3(x, 0.5 + Real(level), z, 0.0), Vec3(0.5, 0.5, 0.5, 0.0), 20.0, Vec3(1.0, 0.9, 0.8, 0.0), LAYER_PLANKS)
+        elif zone == Zone.camp:
             # posts, and balls that roll
             for _ in range(5):
-                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 1.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(BodyShape.box, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 1.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.15, 1.5, 0.15, 0.0), 0, Vec3(1.0, 1.0, 1.0, 0.0), LAYER_BARK)
             for _ in range(4):
-                self._spec(SPEC_SPHERE, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(BodyShape.sphere, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 10.0, Vec3(1.0, 0.55, 0.5, 0.0), LAYER_METAL)
-        elif zone == ZONE_TOWN:
+        elif zone == Zone.town:
             # four buildings on a 2 by 2 grid, with streets between them
             for bx in range(2):
                 for bz in range(2):
@@ -439,19 +460,19 @@ struct Frontier(Movable):
                     var bpx = Real(x0 + 8.0 + 16.0 * Float64(bx))
                     var bpz = Real(z0 + 8.0 + 16.0 * Float64(bz))
                     var tint = Real(0.85) + Real(0.15) * shade / Real(1.1)
-                    self._spec(SPEC_BOX, Vec3(bpx, hy, bpz, 0.0), Vec3(hx, hy, hz, 0.0), 0, Vec3(tint, tint, tint * Real(0.97), 0.0),
+                    self._spec(BodyShape.box, Vec3(bpx, hy, bpz, 0.0), Vec3(hx, hy, hz, 0.0), 0, Vec3(tint, tint, tint * Real(0.97), 0.0),
                                building_layer(bpx, bpz))
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(x0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.4, Real(z0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.0),
+                self._spec(BodyShape.box, Vec3(Real(x0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.4, Real(z0 + 16.0 + cell_span(rng, -1.5, 1.5)), 0.0),
                            Vec3(0.4, 0.4, 0.4, 0.0), 8.0, Vec3(1.0, 0.95, 0.9, 0.0), LAYER_PLANKS)
         else:
             # low platforms and a few crates
             for _ in range(4):
                 var hx = Real(cell_span(rng, 1.5, 3.0))
-                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 5, x0 + CELL - 5)), 0.25, Real(cell_span(rng, z0 + 5, z0 + CELL - 5)), 0.0),
+                self._spec(BodyShape.box, Vec3(Real(cell_span(rng, x0 + 5, x0 + CELL - 5)), 0.25, Real(cell_span(rng, z0 + 5, z0 + CELL - 5)), 0.0),
                            Vec3(hx, 0.25, hx, 0.0), 0, Vec3(0.9, 0.88, 0.85, 0.0), LAYER_BLOCKS)
             for _ in range(2):
-                self._spec(SPEC_BOX, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
+                self._spec(BodyShape.box, Vec3(Real(cell_span(rng, x0 + 4, x0 + CELL - 4)), 0.5, Real(cell_span(rng, z0 + 4, z0 + CELL - 4)), 0.0),
                            Vec3(0.5, 0.5, 0.5, 0.0), 15.0, Vec3(1.0, 0.95, 0.85, 0.0), LAYER_PLANKS)
 
     def _build(mut self) raises:
@@ -484,7 +505,7 @@ struct Frontier(Movable):
         var out = List[StaticBox]()
         for i in range(len(self.part.specs)):
             ref s = self.part.specs[i]
-            if s.kind != SPEC_BOX or not s.is_static or s.half[1] <= min_height:
+            if s.kind != BodyShape.box or not s.is_static or s.half[1] <= min_height:
                 continue
             var x = Real(s.pos.x)
             var z = Real(s.pos.z)
@@ -496,7 +517,7 @@ struct Frontier(Movable):
     def player_vel(self) raises -> Vec3:
         return self.world.state(self.player_h).vel
 
-    def zone(self) raises -> Int:
+    def zone(self) raises -> Zone:
         var p = self.player_pos()
         return zone_of(Float64(p[0]), Float64(p[2]))
 
@@ -525,7 +546,7 @@ struct Frontier(Movable):
         if which == STAT_UNLOADS:
             return self.unloads
         if which == STAT_ZONE:
-            return self.zone()
+            return self.zone().code()
         if which == STAT_TICK:
             return self.tick
         if which == STAT_YAW_MRAD:
@@ -621,11 +642,11 @@ struct Frontier(Movable):
                 var st = self.world.state(pack_body(self.part.body_of[i]))
                 pos = st.pos
                 rot = st.rot
-            var radius = sqrt(s.half[0] * s.half[0] + s.half[1] * s.half[1] + s.half[2] * s.half[2]) if s.kind == SPEC_BOX else s.half[0]
+            var radius = sqrt(s.half[0] * s.half[0] + s.half[1] * s.half[1] + s.half[2] * s.half[2]) if s.kind == BodyShape.box else s.half[0]
             if self.culling and not fr.sphere_visible(pos, radius):
                 culled += 1
                 continue
-            out.append(tex(DrawItem(0 if s.kind == SPEC_BOX else 1, pos, Float64(rot.x), Float64(rot.y), Float64(rot.z), Float64(rot.w), s.half, self.spec_color[i]), self.spec_layer[i]))
+            out.append(tex(DrawItem(0 if s.kind == BodyShape.box else 1, pos, Float64(rot.x), Float64(rot.y), Float64(rot.z), Float64(rot.w), s.half, self.spec_color[i]), self.spec_layer[i]))
         for w in self.walls:
             var r = sqrt(w.half[0] * w.half[0] + w.half[1] * w.half[1] + w.half[2] * w.half[2])
             if self.culling and not fr.sphere_visible(w.pos, r):
@@ -732,7 +753,7 @@ struct Frontier(Movable):
         observers.append(WorldPos(Float64(p[0]), Float64(p[1]), Float64(p[2])))
         self.part.update(self.world.scene, WorldPos(0.0, 0.0, 0.0), observers, self.tick)
         for e in self.part.events:
-            if e.kind == EV_LOAD:
+            if e.kind == CellChange.loaded:
                 self.loads += 1
             else:
                 self.unloads += 1

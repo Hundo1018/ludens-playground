@@ -5,7 +5,7 @@
 Checks what the routed skills ask for: tower and wave data come from the tables, a tower that would cut the last
 path is refused, enemies spawn on the timer's spacing and follow the path to the exit, the bot's maze survives all
 waves while no towers lose every life, and the same run twice."""
-from bastion.bastion import Bastion, GW, GH, WAVE_COUNT, grid_path, ARCHER
+from bastion.bastion import Bastion, GW, GH, WAVE_COUNT, grid_path, TowerKind
 from bastion.mode import BastionMode
 from game.intent import Intent
 
@@ -46,8 +46,8 @@ def main() raises:
     # a wall across column 5 with one gap: the last tower that would close it is refused
     b.gold = 10000
     for y in range(GH - 1):
-        _ = b.place(5, y, ARCHER)
-    c.ok(not b.place(5, GH - 1, ARCHER) and b.refused == 1, "a tower that cuts the last path is refused")
+        _ = b.place(5, y, TowerKind.archer)
+    c.ok(not b.place(5, GH - 1, TowerKind.archer) and b.refused == 1, "a tower that cuts the last path is refused")
     c.ok(len(b.path) > open_len, "the path goes around the wall")
     print("native bastion path open", open_len, "walled", len(b.path), "refused", b.refused)
 

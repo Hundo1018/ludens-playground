@@ -24,7 +24,7 @@ from physics.rigid6 import QuatBody6, Inertia3
 from physics.solver6 import ContactScene6
 from physics.fields import WaterVolume
 from gameplay.character import CharacterController
-from gameplay.movement import Mover, MoveConfig, MODEL_ACCEL
+from gameplay.movement import Mover, MoveConfig, MoveModel
 from gameplay.combat import HitStop
 from game.camera_shake import CameraShake
 
@@ -91,7 +91,7 @@ struct Hop(Movable):
             _ = self.sc.add(QuatBody6.at_rest(Vec3(p.x0 + hx, p.top - hy, 0, 0), Inertia3.box(1, hx, hy, 2)),
                             Vec3(hx, hy, 2, 0), True)
         var cfg = MoveConfig.default()
-        cfg.model = MODEL_ACCEL
+        cfg.model = MoveModel.accel
         cfg.max_jumps = 2
         cfg.jump_speed = JUMP_SPEED
         self.mover = Mover(CharacterController(Vec3(0, 0.92, 0, 0)), cfg)

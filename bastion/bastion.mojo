@@ -98,12 +98,17 @@ waves.w5.speed = 1.3
 waves.w5.bounty = 10
 """
 comptime WAVE_COUNT = 5
-comptime ARCHER = 0
-comptime CANNON = 1
 
 
-def tower_id(kind: Int) -> String:
-    return "archer" if kind == ARCHER else "cannon"
+enum TowerKind(Equatable, ImplicitlyCopyable, Writable):
+    """The towers a player can build."""
+
+    case archer
+    case cannon
+
+
+def tower_id(kind: TowerKind) -> String:
+    return "archer" if kind == TowerKind.archer else "cannon"
 
 
 def wave_id(w: Int) -> String:
@@ -170,7 +175,7 @@ struct Enemy(Copyable, ImplicitlyCopyable, Movable):
 @fieldwise_init
 struct Tower(Copyable, ImplicitlyCopyable, Movable):
     var cell: Int
-    var kind: Int
+    var kind: TowerKind
     var ready: Int  # tick the tower can fire again
 
 
@@ -237,7 +242,7 @@ struct Bastion(Movable):
         for k in cells:
             self.path.append(cell_pos(k))
 
-    def place(mut self, x: Int, y: Int, kind: Int) raises -> Bool:
+    def place(mut self, x: Int, y: Int, kind: TowerKind) raises -> Bool:
         """Build a tower: refused when the cell is taken, gold is short, or no path to the exit would be left."""
         var k = y * GW + x
         var cost = self.towers_t.get_int(tower_id(kind), "cost")
@@ -354,7 +359,7 @@ struct Bastion(Movable):
                     continue
                 var k = y * GW + c
                 if not self.blocked[k]:
-                    var kind = CANNON if (y == 4 and self.gold >= 90 and c >= 6) else ARCHER
+                    var kind = TowerKind.cannon if (y == 4 and self.gold >= 90 and c >= 6) else TowerKind.archer
                     _ = self.place(c, y, kind)
                     return
 

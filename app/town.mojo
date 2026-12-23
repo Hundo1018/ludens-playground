@@ -18,7 +18,8 @@ from geometry.aabb import AABB
 from geometry.ray import Ray
 from spatial.bvh import BVH
 from ai.blackboard import Blackboard
-from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, SUCCESS, RUNNING
+from std.math import sqrt
+from ai.bt import BehaviorTree, BtState, BtHost, bt_tick, BtStatus
 from ai.perception import Perception, SenseConfig
 
 comptime RESIDENTS = 24
@@ -41,8 +42,6 @@ comptime ACT_WATCH = 2
 comptime COND_PLAYER_NEAR = 0
 comptime IDLE_TICKS = 90  # 1.5 s at a corner
 comptime WATCH_R = Real(4.0)  # a resident within this distance of the player stops and watches
-comptime CMD_KEEP = -2
-comptime CMD_STOP = -1
 # Reference baseline D2: the guard sees through ai.perception: a cone with a range, and line of sight tested against the
 # town's buildings (a BVH of the same boxes the navmesh is baked from).
 comptime GUARD_SIGHT_RANGE = Real(30.0)
@@ -51,13 +50,21 @@ comptime GUARD_MEMORY_TICKS = 120  # 2 s: the guard keeps chasing a player it sa
 comptime GUARD_EYE = Real(1.7)
 
 
+union Order(Copyable, Movable):
+    """What a resident's tree asks of its crowd agent this tick."""
+
+    case keep()
+    case stop()
+    case walk(Int)  # to this corner
+
+
 struct TownBt(BtHost):
     """The residents' BtHost: reads each resident's state (arrived, player near) and writes a command (a corner, stop, or
     keep); the town applies the commands after the tree has ticked. Counts action changes (state transitions)."""
     var arrived: List[Bool]
     var near: List[Bool]
     var goal: List[Int]
-    var cmd: List[Int]
+    var cmd: List[Order]
     var last: List[Int]
     var transitions: Int
 
@@ -66,24 +73,24 @@ struct TownBt(BtHost):
         self.arrived = List[Bool](length=n, fill=False)
         self.near = List[Bool](length=n, fill=False)
         self.goal = goals.copy()
-        self.cmd = List[Int](length=n, fill=CMD_KEEP)
+        self.cmd = List[Order](length=n, fill=Order.keep())
         self.last = List[Int](length=n, fill=-1)
         self.transitions = 0
 
-    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> Int:
+    def run(mut self, agent: Int, action: Int, mut bb: Blackboard) -> BtStatus:
         if self.last[agent] != action:
             self.transitions += 1
             self.last[agent] = action
         if action == ACT_WALK:
-            self.cmd[agent] = self.goal[agent]
-            return SUCCESS if self.arrived[agent] else RUNNING
+            self.cmd[agent] = Order.walk(self.goal[agent])
+            return BtStatus.success if self.arrived[agent] else BtStatus.running
         if action == ACT_NEXT:
             self.goal[agent] = (self.goal[agent] + 1) % 4
             self.arrived[agent] = False
-            self.cmd[agent] = self.goal[agent]
-            return SUCCESS
-        self.cmd[agent] = CMD_STOP  # ACT_WATCH
-        return RUNNING
+            self.cmd[agent] = Order.walk(self.goal[agent])
+            return BtStatus.success
+        self.cmd[agent] = Order.stop()  # ACT_WATCH
+        return BtStatus.running
 
     def abort(mut self, agent: Int, action: Int, mut bb: Blackboard):
         pass
@@ -129,7 +136,7 @@ struct Town(Movable):
     var bt_states: List[BtState]
     var bbs: List[Blackboard]
     var bt: TownBt
-    var applied: List[Int]  # the command last given to each resident's crowd agent (a corner, or CMD_STOP)
+    var applied: List[Optional[Int]]  # the corner each resident's crowd agent walks to; None: it was told to stop
     var perception: Perception  # D2: the guard is observer 0, the player target 0
     var bvh: BVH[3]  # the town's buildings, for the guard's line of sight
     var tick: Int
@@ -182,7 +189,9 @@ struct Town(Movable):
             self.bt_states.append(BtState(self.tree))
             self.bbs.append(Blackboard(1))
         self.bt = TownBt(self.goal)
-        self.applied = self.goal.copy()
+        self.applied = List[Optional[Int]]()
+        for g in self.goal:
+            self.applied.append(g)
         # D2: the guard's sight
         self.perception = Perception()
         _ = self.perception.add_observer(self.crowd.pos[self.guard_agent], Vec3(0.0, 0.0, -1.0, 0.0), 1,
@@ -210,7 +219,7 @@ struct Town(Movable):
         for i in range(n):
             var a = self.perception.ray_from[i]
             var d = self.perception.ray_to[i] - a
-            var l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) ** Real(0.5)
+            var l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
             var blocked = False
             if l > Real(1e-6):
                 blocked = self.bvh.raycast(Ray[3](a, d / l, l)).hit
@@ -231,18 +240,22 @@ struct Town(Movable):
             var dx = p[0] - player[0]
             var dz = p[2] - player[2]
             self.bt.near[k] = dx * dx + dz * dz < WATCH_R * WATCH_R
-            self.bt.cmd[k] = CMD_KEEP
+            self.bt.cmd[k] = Order.keep()
             _ = bt_tick(self.tree, self.bt_states[k], self.bt, k, self.bbs[k])
-            var c = self.bt.cmd[k]
-            if c == CMD_STOP and self.applied[k] != CMD_STOP:
-                _ = self.crowd.set_target(self.mesh, k, self.crowd.pos[k])
-                self.applied[k] = CMD_STOP
-            elif c >= 0 and c != self.applied[k]:
-                _ = self.crowd.set_target(self.mesh, k, corner(c))
-                self.applied[k] = c
+            match self.bt.cmd[k]:
+                case .keep():
+                    pass
+                case .stop():
+                    if self.applied[k]:
+                        _ = self.crowd.set_target(self.mesh, k, self.crowd.pos[k])
+                        self.applied[k] = None
+                case .walk(c):
+                    if self.applied[k] != c:
+                        _ = self.crowd.set_target(self.mesh, k, corner(c))
+                        self.applied[k] = c
             self.goal[k] = self.bt.goal[k]
         var gv = self.crowd.vel[self.guard_agent]
-        var sp = (gv[0] * gv[0] + gv[1] * gv[1]) ** Real(0.5)
+        var sp = sqrt(gv[0] * gv[0] + gv[1] * gv[1])
         if sp > Real(0.1):
             self.guard_fwd = Vec3(gv[0] / sp, 0.0, gv[1] / sp, 0.0)
         self.perception.forget(self.tick)
@@ -259,7 +272,7 @@ struct Town(Movable):
         """D1: residents whose tree is in the watch branch (stopped for the player)."""
         var n = 0
         for k in range(RESIDENTS):
-            if self.applied[k] == CMD_STOP:
+            if self.applied[k] is None:
                 n += 1
         return n
 
@@ -275,4 +288,4 @@ struct Town(Movable):
         var g = self.crowd.pos[self.guard_agent]
         var dx = g[0] - player[0]  # Vec3 is SIMD: x at 0, z at 2
         var dz = g[2] - player[2]
-        return (dx * dx + dz * dz) ** Real(0.5)
+        return sqrt(dx * dx + dz * dz)
