@@ -269,6 +269,8 @@ struct FractureNetResult(Copyable, Movable):
 
 
 comptime SETTLE = 30
+# When the last fragment stops depends on the scene: over 12 crate speeds (26 to 33.7 m/s) between ticks 161 and 304.
+comptime SESSION_TICKS = 360
 
 
 def run_fracture_session(latency: Int, jitter: Int, loss: Real, seed: UInt64, T: Int) raises -> FractureNetResult:
