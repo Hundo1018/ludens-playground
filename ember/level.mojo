@@ -8,7 +8,7 @@ procedural-gen skills: one run seed, a sub-seed per purpose).
 A combat room, left to right:
   * the floor: `procedural.noise.perlin2` along x, held for at least `MIN_RUN` columns and stepped by at most 2 tiles,
     flat for `FLAT_ENDS` columns at both ends (the doors);
-  * one-way platforms (`physics2d.tile2d.TILE_ONE_WAY`) 3 tiles above the highest floor under them, some with a
+  * one-way platforms (`physics2d.tile2d.Tile.one_way`) 3 tiles above the highest floor under them, some with a
     second one 3 tiles higher: 3 tiles is inside the measured single jump (tests/ember_native.mojo), so the generator
     never makes a ledge the player cannot reach;
   * enemy spots on the floor and on platforms, bought from a budget that grows with the room's tier;
@@ -21,7 +21,7 @@ native test runs it over 300 seeds.
 from geometry.vec import Real, Vec2
 from scheduler.rng import Pcg32, SplitMix64, range_i
 from procedural.noise import perlin2
-from physics2d.tile2d import TileGrid2, TILE_SOLID, TILE_ONE_WAY
+from physics2d.tile2d import Tile, TileGrid2
 
 comptime RUN_ROOMS = 7
 
@@ -143,11 +143,11 @@ struct Room(Copyable, Movable):
             if c == 0 or c == self.width - 1:
                 top = self.height
             for r in range(top):
-                self.grid.set(c, r, TILE_SOLID)
-            self.grid.set(c, self.height - 1, TILE_SOLID)
+                self.grid.set(c, r, Tile.solid)
+            self.grid.set(c, self.height - 1, Tile.solid)
         for p in self.plats:
             for c in range(p.x0, p.x1):
-                self.grid.set(c, p.row, TILE_ONE_WAY)
+                self.grid.set(c, p.row, Tile.one_way)
 
     def _torches(mut self, mut rng: Pcg32):
         var c = range_i(rng, 4, 7)
