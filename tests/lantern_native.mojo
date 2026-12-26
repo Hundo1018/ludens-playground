@@ -48,7 +48,7 @@ def main() raises:
     # check_dialogue reported it as a node where the player could be stuck, now it sees one of them is always open
     c.ok(len(issues) == 0, "check_dialogue finds no issue (the complementary conditions at night are covered)")
     print("native lantern nodes", len(g.script.graph.nodes), "choices", len(g.script.graph.choices), "keys",
-          len(g.script.keys), "first line:", g.speaker(), "|", g.line())
+          len(g.script.texts), "first line:", g.speaker(), "|", g.line())
 
     # every path of picks (each step 0 or 1, 6 steps) ends; count endings
     var keeper = 0

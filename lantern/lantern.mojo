@@ -88,9 +88,9 @@ struct Lantern(Movable):
         starts.append(self.script.start_of("start").value())
         var keys = List[Int]()
         from gameplay.loc_keys import loc_id
-        for k in self.script.keys:
-            keys.append(loc_id(k))
-        return check_dialogue(self.script.graph, self.flags, starts, keys, List[String](), self.script.vars.copy())
+        for t in self.script.texts:
+            keys.append(loc_id(t.key))
+        return check_dialogue(self.script.graph, self.flags, starts, keys, List[String](), self.script.var_names())
 
     def line(self) -> String:
         return self.script.text_of(self.script.graph.nodes[self.st.node].line)

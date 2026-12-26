@@ -50,7 +50,7 @@ from gameplay.flow import Flags, FlagKind
 from gameplay.save import SaveWriter, SaveReader
 from ai.perception import Perception, SenseConfig
 from ai.steering import arrive
-from procedural.fsm import StateMachine
+from procedural.fsm import EventId, StateId, StateMachine
 from ecs.world import World
 from ecs.sparse_backend import SparseSetBackend
 from ecs.component import ComponentType
@@ -84,13 +84,13 @@ comptime CAT_FOE: UInt32 = 2
 comptime CAT_EMBER: UInt32 = 4
 
 # enemy events for the state machines
-comptime E_SEE = 0
-comptime E_READY = 1
-comptime E_NEAR = 2
-comptime E_DONE = 3
-comptime E_LOST = 4
-comptime E_HIT = 5
-comptime E_RECOVERED = 6
+comptime E_SEE = EventId(0)
+comptime E_READY = EventId(1)
+comptime E_NEAR = EventId(2)
+comptime E_DONE = EventId(3)
+comptime E_LOST = EventId(4)
+comptime E_HIT = EventId(5)
+comptime E_RECOVERED = EventId(6)
 
 
 enum PlayerState(Equatable, ImplicitlyCopyable, Writable):
@@ -407,7 +407,7 @@ struct Foe(ComponentType):
     comptime ID: Int = 2
     var kind: FoeKind
     var facing: Int
-    var state: Int  # leaf of the kind's state machine
+    var state: StateId  # leaf of the kind's state machine
     var t: Int  # ticks in the state
     var ch: Int  # index into Ember.chars, -1 without a character body
     var obs: Int  # observer id in the perception module
@@ -424,7 +424,7 @@ struct Foe(ComponentType):
     def __init__(out self, kind: FoeKind, pos: Vec2):
         self.kind = kind
         self.facing = -1
-        self.state = 0
+        self.state = StateId(0)
         self.t = 0
         self.ch = -1
         self.obs = -1
@@ -476,16 +476,16 @@ comptime Store = SparseSetBackend[Place, Health, Foe, Shot, Bit]
 
 
 # the ghoul's machine: ids are fixed by the order of add_state in ghoul_machine()
-comptime G_ALIVE = 0
-comptime G_CALM = 1
-comptime G_PATROL = 2
-comptime G_AWARE = 3
-comptime G_ALERT = 4
-comptime G_CHASE = 5
-comptime G_WINDUP = 6
-comptime G_LUNGE = 7
-comptime G_RECOVER = 8
-comptime G_HURT = 9
+comptime G_ALIVE = StateId(0)
+comptime G_CALM = StateId(1)
+comptime G_PATROL = StateId(2)
+comptime G_AWARE = StateId(3)
+comptime G_ALERT = StateId(4)
+comptime G_CHASE = StateId(5)
+comptime G_WINDUP = StateId(6)
+comptime G_LUNGE = StateId(7)
+comptime G_RECOVER = StateId(8)
+comptime G_HURT = StateId(9)
 
 
 def ghoul_machine() -> StateMachine:
@@ -516,13 +516,13 @@ def ghoul_machine() -> StateMachine:
     return m^
 
 
-comptime W_ALIVE = 0
-comptime W_IDLE = 1
-comptime W_CAST = 2
-comptime W_COOL = 3
-comptime W_OUT = 4
-comptime W_IN = 5
-comptime W_HURT = 6
+comptime W_ALIVE = StateId(0)
+comptime W_IDLE = StateId(1)
+comptime W_CAST = StateId(2)
+comptime W_COOL = StateId(3)
+comptime W_OUT = StateId(4)
+comptime W_IN = StateId(5)
+comptime W_HURT = StateId(6)
 
 
 def wizard_machine() -> StateMachine:
@@ -550,14 +550,14 @@ def wizard_machine() -> StateMachine:
     return m^
 
 
-comptime S_ALIVE = 0
-comptime S_HOVER = 1
-comptime S_SWOOP_WIND = 2
-comptime S_SWOOP = 3
-comptime S_RISE = 4
-comptime S_BURST_WIND = 5
-comptime S_BURST = 6
-comptime S_STAGGER = 7
+comptime S_ALIVE = StateId(0)
+comptime S_HOVER = StateId(1)
+comptime S_SWOOP_WIND = StateId(2)
+comptime S_SWOOP = StateId(3)
+comptime S_RISE = StateId(4)
+comptime S_BURST_WIND = StateId(5)
+comptime S_BURST = StateId(6)
+comptime S_STAGGER = StateId(7)
 
 
 def seraph_machine() -> StateMachine:
@@ -807,7 +807,7 @@ struct Ember(Movable):
             elif f.kind == FoeKind.wizard:
                 if f.state != W_IDLE and f.state != W_ALIVE:
                     n += 1
-            elif f.state >= G_ALERT:
+            elif f.state.index >= G_ALERT.index:
                 n += 1
         return n
 
@@ -1057,7 +1057,7 @@ struct Ember(Movable):
         elif f.kind == FoeKind.ghoul:
             self.ghoul_sm.current = f.state
             _ = self.ghoul_sm.fire(E_HIT)
-            f.state = self.ghoul_sm.current
+            f.state = self.ghoul_sm.current.value()
             f.t = 0
             f.hurt_ticks = 20 if attack == Strike.kick else 14
             self.chars[f.ch].vel = Vec2(kb_x, kb_y)
@@ -1065,7 +1065,7 @@ struct Ember(Movable):
         elif f.kind == FoeKind.wizard:
             self.wizard_sm.current = f.state
             _ = self.wizard_sm.fire(E_HIT)
-            f.state = self.wizard_sm.current
+            f.state = self.wizard_sm.current.value()
             f.t = 0
             f.hurt_ticks = 16
         else:
@@ -1077,7 +1077,7 @@ struct Ember(Movable):
                 f.pain = 0
                 self.seraph_sm.current = f.state
                 _ = self.seraph_sm.fire(E_HIT)
-                f.state = self.seraph_sm.current
+                f.state = self.seraph_sm.current.value()
                 f.t = 0
                 pl.vel = Vec2(0, 0)
                 self.events.append(Ev(What.stagger(), c[0], c[1]))
@@ -1166,7 +1166,7 @@ struct Ember(Movable):
         var wish = Real(0)
         var jump = False
         var x = ch.pos[0]
-        var ev = -1
+        var ev = Optional[EventId]()
         f.t += 1
         if f.state == G_PATROL:
             wish = Real(f.dir) * 0.3
@@ -1214,10 +1214,10 @@ struct Ember(Movable):
         elif f.state == G_HURT:
             if f.t >= f.hurt_ticks:
                 ev = E_RECOVERED
-        if ev >= 0:
+        if case .some(event) = ev:
             self.ghoul_sm.current = f.state
-            if self.ghoul_sm.fire(ev):
-                f.state = self.ghoul_sm.current
+            if self.ghoul_sm.fire(event):
+                f.state = self.ghoul_sm.current.value()
                 f.t = 0
         ch.update(self.w, wish, jump, jump, False, TICK)
         if wish != 0 and abs(ch.pos[0] - x) < 0.004:
@@ -1262,7 +1262,7 @@ struct Ember(Movable):
         var f = self.ents.get[Foe](e)
         var pl = self.ents.get[Place](e)
         var k = self._known(f.obs)
-        var ev = -1
+        var ev = Optional[EventId]()
         var c = foe_centre(f.kind, pl.pos)
         var pc = self.pc.pos
         f.t += 1
@@ -1314,10 +1314,10 @@ struct Ember(Movable):
             if f.t >= f.hurt_ticks:
                 ev = E_RECOVERED
                 f.cool = 0
-        if ev >= 0:
+        if case .some(event) = ev:
             self.wizard_sm.current = f.state
-            if self.wizard_sm.fire(ev):
-                f.state = self.wizard_sm.current
+            if self.wizard_sm.fire(event):
+                f.state = self.wizard_sm.current.value()
                 f.t = 0
         self.ents.set(e, f)
         self.ents.set(e, pl)
@@ -1326,7 +1326,7 @@ struct Ember(Movable):
         var f = self.ents.get[Foe](e)
         var pl = self.ents.get[Place](e)
         var pc = self.pc.pos
-        var ev = -1
+        var ev = Optional[EventId]()
         var fast = f.phase == 1
         var floor = self.room.floor_at(pl.pos[0])
         f.t += 1
@@ -1395,10 +1395,10 @@ struct Ember(Movable):
             if f.t >= 110:
                 ev = E_RECOVERED
                 pl.vel = Vec2(0, 5)
-        if ev >= 0:
+        if case .some(event) = ev:
             self.seraph_sm.current = f.state
-            if self.seraph_sm.fire(ev):
-                f.state = self.seraph_sm.current
+            if self.seraph_sm.fire(event):
+                f.state = self.seraph_sm.current.value()
                 f.t = 0
         self.ents.set(e, f)
         self.ents.set(e, pl)
@@ -1518,17 +1518,17 @@ struct Ember(Movable):
     def talk_done(mut self) raises:
         """The keeper's dialogue ended (ember/keeper.mojo) and left its answer in the flag `gift`: 0 nothing, 1 rest
         (hearts refilled), 2 wager (a heart given up for a boon to choose)."""
-        var gift = self.flags.get(self.flags.find("gift"))
-        self.flags.set(self.flags.find("met_keeper"), 1)
+        var gift = self.flags.get(self.flags.find("gift").value())
+        self.flags.set(self.flags.find("met_keeper").value(), 1)
         self.phase = Phase.play
         self.phase_t = 0
         if gift == 1:
-            self.flags.set(self.flags.find("rested"), self.flags.get(self.flags.find("rested")) + 1)
+            self.flags.set(self.flags.find("rested").value(), self.flags.get(self.flags.find("rested").value()) + 1)
             if self.hp < self.max_hp:
                 self.hp = self.max_hp
                 self.events.append(Ev(What.heal(), self.px(), self.feet()[1] + 1))
         elif gift == 2 and self.max_hp > 2:
-            self.flags.set(self.flags.find("wagered"), self.flags.get(self.flags.find("wagered")) + 1)
+            self.flags.set(self.flags.find("wagered").value(), self.flags.get(self.flags.find("wagered").value()) + 1)
             self.max_hp -= 1
             self.hp = min(self.hp, self.max_hp)
             self._offer()
@@ -1594,10 +1594,10 @@ struct Ember(Movable):
         if pad.up and self.near_keeper() and self.state == PlayerState.free:
             self.phase = Phase.talk
             self.phase_t = 0
-            self.flags.set(self.flags.find("gift"), 0)
-            self.flags.set(self.flags.find("hurt"), self.max_hp - self.hp)
-            self.flags.set(self.flags.find("hearts"), self.max_hp)
-            self.flags.set(self.flags.find("wins"), self.profile.wins)
+            self.flags.set(self.flags.find("gift").value(), 0)
+            self.flags.set(self.flags.find("hurt").value(), self.max_hp - self.hp)
+            self.flags.set(self.flags.find("hearts").value(), self.max_hp)
+            self.flags.set(self.flags.find("wins").value(), self.profile.wins)
             self.events.append(Ev(What.talk(), self.room.keeper_x, self.feet()[1] + 2))
             return
         if pad.up and self.at_door() and self.state == PlayerState.free and self.room.index + 1 < RUN_ROOMS:
@@ -1669,7 +1669,7 @@ struct Ember(Movable):
         for e in self.foes():
             var pl = self.ents.get[Place](e)
             h = _fnv(h, self.ents.get[Health](e).hp)
-            h = _fnv(h, self.ents.get[Foe](e).state)
+            h = _fnv(h, self.ents.get[Foe](e).state.index)
             h = _fnv(h, Int(pl.pos[0] * 1000))
             h = _fnv(h, Int(pl.pos[1] * 1000))
         for e in self.shots():

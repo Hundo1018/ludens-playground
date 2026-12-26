@@ -60,9 +60,9 @@ struct Keeper(Movable):
 
     def begin(mut self, flags: Flags):
         var section = String("first")
-        if flags.get(flags.find("wins")) > 0:
+        if flags.get(flags.find("wins").value()) > 0:
             section = String("victor")
-        elif flags.get(flags.find("met_keeper")) > 0:
+        elif flags.get(flags.find("met_keeper").value()) > 0:
             section = String("again")
         self.st = self.script.graph.start(self.script.start_of(section).value())
         self.shown = 0
