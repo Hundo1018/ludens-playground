@@ -84,11 +84,11 @@ def section_at(g: Lantern) -> String:
         return String("dawn") if e == "boat" else e
     var best = String("start")
     var best_n = -1
-    for i in range(len(g.script.sections)):
-        var n = g.script.section_node[i]
-        if n <= g.st.node and n > best_n:
-            best_n = n
-            best = g.script.sections[i]
+    for sec in g.script.sections:
+        if case .some(n) = sec.node:
+            if n <= g.st.node and n > best_n:
+                best_n = n
+                best = sec.name
     return best
 
 

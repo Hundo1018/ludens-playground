@@ -169,9 +169,9 @@ def main() raises:
     for name in ["first", "again", "victor"]:
         starts.append(keeper.script.start_of(name).value())
     var keys = List[Int]()
-    for key in keeper.script.keys:
-        keys.append(loc_id(key))
-    var issues = check_dialogue(keeper.script.graph, k.flags, starts, keys, ["hurt", "hearts", "wins", "met_keeper", "gift"], keeper.script.vars.copy())
+    for t in keeper.script.texts:
+        keys.append(loc_id(t.key))
+    var issues = check_dialogue(keeper.script.graph, k.flags, starts, keys, ["hurt", "hearts", "wins", "met_keeper", "gift"], keeper.script.var_names())
     for it in issues:
         print("  keeper issue", it.kind, it.detail)
     c.ok(len(issues) == 0, "the keeper's dialogue passes check_dialogue")
