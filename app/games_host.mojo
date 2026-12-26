@@ -342,7 +342,7 @@ def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
-        out[i] = src[unsafe_offset=i]
+        out[i] = src.unsafe_offset(i)[]
     return out^
 
 

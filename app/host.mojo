@@ -1443,7 +1443,7 @@ def playground_host_asset(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64)
         var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         var bytes = List[UInt8](length=Int(length), fill=0)
         for i in range(Int(length)):
-            bytes[i] = src[unsafe_offset=i]
+            bytes[i] = src.unsafe_offset(i)[]
         if kind == 1:
             h[].cesium = parse_character(bytes, 101)  # the CMU walk, retargeted in place (step 6.2)
         elif kind == 2:
@@ -1654,7 +1654,7 @@ def playground_host_client_receive(handle: UInt64, from_node: Int32, ptr: UInt64
     var msg = List[UInt8]()
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for k in range(Int(length)):
-        msg.append(src[unsafe_offset=k])
+        msg.append(src.unsafe_offset(k)[])
     try:
         s[].c.receive(Int(from_node), msg)
         return 0
@@ -2003,14 +2003,14 @@ def playground_host_texture_result(app: UInt64) abi("C") -> Float64:
         var p4 = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req4.take()))
         var worst = 0
         for i in range(256 * 256 * 4):
-            var d = Int(p0[unsafe_offset=i]) - Int(levels[0][i])
+            var d = Int(p0.unsafe_offset(i)[]) - Int(levels[0][i])
             if d < 0:
                 d = -d
             if d > worst:
                 worst = d
         for y in range(16):
             for x in range(16 * 4):
-                var d = Int(p4[unsafe_offset=y * 256 + x]) - Int(levels[4][y * 64 + x])
+                var d = Int(p4.unsafe_offset(y * 256 + x)[]) - Int(levels[4][y * 64 + x])
                 if d < 0:
                     d = -d
                 if d > worst:
@@ -2065,7 +2065,7 @@ def playground_host_c3_result(app: UInt64) abi("C") -> Int64:
         var job = h[].c3_job.take()
         var px = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(job.req.take()))
         var off = (Int(C3_H) // 2) * Int(padded_row_pitch(C3_W)) + (Int(C3_W) // 2) * 4
-        var rgb = Int64(px[unsafe_offset=off]) << 16 | Int64(px[unsafe_offset=off + 1]) << 8 | Int64(px[unsafe_offset=off + 2])
+        var rgb = Int64(px.unsafe_offset(off)[]) << 16 | Int64(px.unsafe_offset(off + 1)[]) << 8 | Int64(px.unsafe_offset(off + 2)[])
         job.cap.unmap()
         return rgb
     except e:

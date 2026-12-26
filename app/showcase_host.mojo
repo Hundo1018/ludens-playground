@@ -381,7 +381,7 @@ def showcase_load_font(app: UInt64, ptr: UInt64, length: UInt64) abi("C") -> Int
         var bytes = List[UInt8](length=Int(length), fill=0)
         var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
         for i in range(Int(length)):
-            bytes[i] = src[unsafe_offset=i]
+            bytes[i] = src.unsafe_offset(i)[]
         _ = SdfFont(bytes.copy())  # parse here so a bad file is reported to the page
         h[].font = bytes^
         h[].hud = None  # made again with the atlas on the next frame
