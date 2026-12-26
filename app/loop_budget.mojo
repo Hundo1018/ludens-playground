@@ -49,9 +49,9 @@ def playground_loop_budget(hz: Int32, seconds: Int32, out_ptr: UInt64) abi("C") 
     try:
         var r = budget(Int(hz), Int(seconds))
         var out = Pointer[UInt64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(out_ptr))
-        out[unsafe_offset=0] = UInt64(r[0])
-        out[unsafe_offset=1] = UInt64(r[1])
-        out[unsafe_offset=2] = UInt64(r[2])
+        out.unsafe_offset(0)[] = UInt64(r[0])
+        out.unsafe_offset(1)[] = UInt64(r[1])
+        out.unsafe_offset(2)[] = UInt64(r[2])
         return 0
     except e:
         print("playground_loop_budget:", e)

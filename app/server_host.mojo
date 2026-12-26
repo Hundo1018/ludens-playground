@@ -43,7 +43,7 @@ def playground_server_receive(handle: UInt64, from_node: Int32, ptr: UInt64, len
     var msg = List[UInt8]()
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for k in range(Int(length)):
-        msg.append(src[unsafe_offset=k])
+        msg.append(src.unsafe_offset(k)[])
     try:
         s[].srv.receive(Int(from_node), msg)
         return 0

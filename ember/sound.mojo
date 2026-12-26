@@ -12,15 +12,12 @@ one layered loop through the engine's `Music` (app/music.mojo), four layers of t
 (`layer_name`; "Glitch Stairs" by inthepixel, CC0). `layer_mask` turns the layers on as the fight grows
 (`Ember.intensity`); each change waits for the next bar line, so a layer always enters on the beat."""
 
+from ember.stage import Track, SND_COUNT
+
 comptime TRACK_COUNT = 5
 comptime LAYER_COUNT = 4
 comptime LAYER_BEATS_PER_BAR = 4
 comptime LAYER_BARS = 8  # each layer is eight bars long
-
-
-def track_streamed(i: Int) -> Bool:
-    """Track `i` (ember/stage.mojo TRACK_*) is a stream; the fight rooms (1 fight, 2 deep) are the layered loop."""
-    return i != 1 and i != 2
 
 
 def layer_name(i: Int) -> String:
@@ -47,22 +44,24 @@ def layer_mask(level: Int) -> Int:
     return 0b1111
 
 
-def layer_level(level: Int, track: Int) -> Int:
-    """The fight level the music follows: the deeper rooms (track 2) never drop below 1."""
-    return max(level, 1) if track == 2 else level
+def layer_level(level: Int, track: Optional[Track]) -> Int:
+    """The fight level the music follows: the deeper rooms never drop below 1."""
+    return max(level, 1) if track == Track.deep else level
 
 
-def track_name(i: Int) -> String:
-    """The file name (without .mp3) of music track `i` (ember/stage.mojo TRACK_*)."""
-    if i == 0:
-        return "calm"
-    if i == 1:
-        return "fight"
-    if i == 2:
-        return "deep"
-    if i == 3:
-        return "boss"
-    return "end"
+def track_name(track: Track) -> String:
+    """The file name (without .mp3) of a music track."""
+    match track:
+        case .calm:
+            return "calm"
+        case .fight:
+            return "fight"
+        case .deep:
+            return "deep"
+        case .boss:
+            return "boss"
+        case .end:
+            return "end"
 
 
 def _event(name: String, clips: String, bus: String, p0: String, p1: String, v0: String, v1: String, limit: Int, priority: Int) -> String:
@@ -72,15 +71,13 @@ def _event(name: String, clips: String, bus: String, p0: String, p1: String, v0:
     )
 
 
-def cue_names() -> List[String]:
-    """The event of each cue, by cue number."""
-    var n = List[String]()
-    for s in ["jump", "air_jump", "land", "land_hard", "step", "dash", "swing", "hit", "hit_heavy", "kill", "hurt", "die",
-              "growl", "lunge", "cast", "shoot", "fizz", "reflect", "blink", "ember0", "ember1", "ember2", "ember3", "ember4",
-              "ember5", "clear", "door", "boon", "heal", "wail", "swoop", "burst", "roar", "stagger", "win", "talk", "ui_move",
-              "ui_pick", "crack"]:
-        n.append(String(s))
-    return n^
+# the event of each cue, by cue number (ember/stage.mojo SND_*); one name missing or too many does not compile
+comptime CUES: Array[StaticString, SND_COUNT] = [
+    "jump", "air_jump", "land", "land_hard", "step", "dash", "swing", "hit", "hit_heavy", "kill", "hurt", "die",
+    "growl", "lunge", "cast", "shoot", "fizz", "reflect", "blink", "ember0", "ember1", "ember2", "ember3", "ember4",
+    "ember5", "clear", "door", "boon", "heal", "wail", "swoop", "burst", "roar", "stagger", "win", "talk", "ui_move",
+    "ui_pick", "crack",
+]
 
 
 def audio_events() -> String:

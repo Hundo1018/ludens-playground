@@ -37,15 +37,11 @@ enum Mood(Equatable, ImplicitlyCopyable, Writable):
     case dawn
     case fog
 
-
-
-def art_names() -> List[String]:
-    var n = List[String]()
-    for s in ["night", "mira_skin", "mira_outline", "mira_hair", "white"]:
-        n.append(String(s))
-    for i in range(1, 10):
-        n.append("mira_face" + String(i))
-    return n^
+# every frame of lantern.latlas this file draws from (scripts/game_art.py packs them)
+comptime ART: Array[StaticString, 14] = [
+    "night", "mira_skin", "mira_outline", "mira_hair", "white", "mira_face1", "mira_face2", "mira_face3",
+    "mira_face4", "mira_face5", "mira_face6", "mira_face7", "mira_face8", "mira_face9",
+]
 
 
 def face_of(section: String) -> Int:

@@ -24,15 +24,13 @@ comptime L_CLOUD = 1
 comptime L_DECO = 2
 comptime L_WORLD = 3
 
-
-def art_names() -> List[String]:
-    var n = List[String]()
-    for s in ["grassMid", "grassLeft", "grassRight", "grassCenter", "p1_stand", "p1_jump", "p1_hurt", "flagGreen",
-              "flagGreen2", "cloud1", "cloud2", "cloud3", "bush", "plant", "rock", "mushroomRed", "bg", "white"]:
-        n.append(String(s))
-    for i in range(1, 12):
-        n.append("p1_walk" + ("0" if i < 10 else "") + String(i))
-    return n^
+# every frame of hop.latlas this file draws from (scripts/game_art.py packs them)
+comptime ART: Array[StaticString, 29] = [
+    "grassMid", "grassLeft", "grassRight", "grassCenter", "p1_stand", "p1_jump", "p1_hurt", "flagGreen", "flagGreen2",
+    "cloud1", "cloud2", "cloud3", "bush", "plant", "rock", "mushroomRed", "bg", "white", "p1_walk01", "p1_walk02",
+    "p1_walk03", "p1_walk04", "p1_walk05", "p1_walk06", "p1_walk07", "p1_walk08", "p1_walk09", "p1_walk10",
+    "p1_walk11",
+]
 
 
 struct HopArt(Copyable, Movable):

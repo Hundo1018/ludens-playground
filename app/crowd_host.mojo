@@ -32,8 +32,8 @@ def playground_crowd_new(n: Int32, boxes_ptr: UInt64, nboxes: Int32) abi("C") ->
     var src = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(boxes_ptr))
     var boxes = List[StaticBox]()
     for i in range(Int(nboxes)):
-        var c = Vec3(Real(Float64(src[unsafe_offset=6 * i])), Real(Float64(src[unsafe_offset=6 * i + 1])), Real(Float64(src[unsafe_offset=6 * i + 2])), Real(0))
-        var h = Vec3(Real(Float64(src[unsafe_offset=6 * i + 3])), Real(Float64(src[unsafe_offset=6 * i + 4])), Real(Float64(src[unsafe_offset=6 * i + 5])), Real(0))
+        var c = Vec3(Real(Float64(src.unsafe_offset(6 * i)[])), Real(Float64(src.unsafe_offset(6 * i + 1)[])), Real(Float64(src.unsafe_offset(6 * i + 2)[])), Real(0))
+        var h = Vec3(Real(Float64(src.unsafe_offset(6 * i + 3)[])), Real(Float64(src.unsafe_offset(6 * i + 4)[])), Real(Float64(src.unsafe_offset(6 * i + 5)[])), Real(0))
         boxes.append(StaticBox(c, h))
     var p = raw_alloc[CrowdHost](1)
     try:

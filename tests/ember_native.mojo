@@ -12,8 +12,8 @@ from ember.ember import Ember, Pad, TICK, JUMP_H, JUMP_T, PlayerState, Phase, Wh
 from ember.bot import Bot
 from ember.keeper import Keeper
 from ember.mode import EmberMode, wrap, clip_utf8
-from ember.sound import cue_names, audio_events, layer_mask, layer_level, track_streamed
-from ember.stage import SND_COUNT
+from ember.sound import CUES, audio_events, layer_mask, layer_level, TRACK_COUNT
+from ember.stage import Track
 from app.audio_event import parse_events
 
 
@@ -144,8 +144,8 @@ def main() raises:
         var hi = layer_mask(lv)
         masks_ok = masks_ok and (hi & lo) == lo and _bits(hi) == _bits(lo) + 1
     c.ok(masks_ok and layer_mask(-1) == 1 and layer_mask(9) == 15, "each fight level adds one layer over the chords; out-of-range levels clamp")
-    c.ok(layer_level(0, 2) == 1 and layer_level(0, 1) == 0 and layer_level(3, 2) == 3, "the deeper rooms never drop under level 1")
-    c.ok(track_streamed(0) and not track_streamed(1) and not track_streamed(2) and track_streamed(3) and track_streamed(4),
+    c.ok(layer_level(0, Track.deep) == 1 and layer_level(0, Track.fight) == 0 and layer_level(3, Track.deep) == 3, "the deeper rooms never drop under level 1")
+    c.ok(Track.calm.streamed() and not Track.fight.streamed() and not Track.deep.streamed() and Track.boss.streamed() and Track.end.streamed(),
          "the fight rooms play the layered loop; altar, boss and ending are streams")
     # the same seed and inputs give the same run
     var bot2 = Bot()
@@ -197,7 +197,7 @@ def main() raises:
     var controls = Controls.for_game(EmberMode().actions_text())
     c.ok(controls.actions.index("dash") is not None and controls.actions.index("attack") is not None, "the action map has dash and attack")
     var events = parse_events(audio_events())
-    var names = cue_names()
+    var names = materialize[CUES]()
     var missing = 0
     for n in names:
         var found = False
@@ -206,7 +206,7 @@ def main() raises:
                 found = True
         if not found:
             missing += 1
-    c.ok(len(names) == SND_COUNT and missing == 0, "every cue has an audio event")
+    c.ok(missing == 0, "every cue has an audio event")
     var m = EmberMode(42)
     m.attract = True
     var sounds = 0

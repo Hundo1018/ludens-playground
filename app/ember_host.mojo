@@ -24,9 +24,9 @@ way to hand it point lights, an atmosphere, post parameters, a particle system o
 those as engine gaps. Build: scripts/build_ember.sh; check: scripts/ember_check.mjs."""
 from ember.mode import EmberMode
 from ember.level import RUN_ROOMS
-from ember.stage import StageLight, TEX_LAYERS
+from ember.stage import StageLight, TEX_LAYERS, Track
 from ember.sound import (
-    cue_names, audio_events, track_name, TRACK_COUNT, track_streamed, layer_name, layer_mask, layer_level, LAYER_COUNT,
+    CUES, audio_events, track_name, TRACK_COUNT, layer_name, layer_mask, layer_level, LAYER_COUNT,
     LAYER_BEATS_PER_BAR, LAYER_BARS,
 )
 from game.camera_view import View
@@ -101,17 +101,7 @@ comptime Passes = Then[ShadowPass, Then[DefaultPasses, Then[SpritePass, Particle
 comptime Look = ThenPost[VolumetricFog, ThenPost[Bloom, ThenPost[Grade, Stage[EmberLens]]]]
 comptime Renderer = SceneRendererOf[Passes, Look]
 
-# switches (ember_toggle; the check turns each off and compares pictures)
-comptime FX_FOG = 0
-comptime FX_BLOOM = 1
-comptime FX_GRADE = 2
-comptime FX_SHADOW = 3
-comptime FX_LIGHTS = 4
-comptime FX_PARTICLES = 5
-comptime FX_LIGHTS2D = 6
-comptime FX_LENS = 7
-comptime FX_SPRITES = 8
-comptime FX_COUNT = 9
+comptime FX_COUNT = 9  # the cases of `Fx`
 
 comptime AUDIO_RATE = 48000
 comptime MAX_LIGHTS = 16  # the renderer's point-light array
@@ -126,6 +116,85 @@ comptime MOON = (-0.2, 0.55, -0.81)  # toward the moon: behind the back wall, so
 
 def v3(x: Float64, y: Float64, z: Float64) -> Vec3:
     return Vec3(Real(x), Real(y), Real(z), 0)
+
+
+enum Fx(Equatable, ImplicitlyCopyable, Writable):
+    """A switch of ember_toggle; the check turns each off and compares pictures."""
+
+    case fog
+    case bloom
+    case grade
+    case shadow
+    case lights
+    case particles
+    case lights2d
+    case lens
+    case sprites
+
+    def code(self) -> Int:
+        match self:
+            case .fog:
+                return 0
+            case .bloom:
+                return 1
+            case .grade:
+                return 2
+            case .shadow:
+                return 3
+            case .lights:
+                return 4
+            case .particles:
+                return 5
+            case .lights2d:
+                return 6
+            case .lens:
+                return 7
+            case .sprites:
+                return 8
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """None for a number no case has."""
+        match code:
+            case 0:
+                return Self.fog
+            case 1:
+                return Self.bloom
+            case 2:
+                return Self.grade
+            case 3:
+                return Self.shadow
+            case 4:
+                return Self.lights
+            case 5:
+                return Self.particles
+            case 6:
+                return Self.lights2d
+            case 7:
+                return Self.lens
+            case 8:
+                return Self.sprites
+            case _:
+                return None
+
+
+union Load(Copyable, Movable):
+    """What `ember_load` is given, from its `kind`."""
+
+    case atlas()
+    case font()
+    case texture(Int)  # the layer
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """None for a number that names nothing."""
+        if code == 0:
+            return Self.atlas()
+        if code == 1:
+            return Self.font()
+        if code < TEX_LAYERS and code >= 2:
+            return Self.texture(code)
+        return None
 
 
 struct Host(Movable):
@@ -152,11 +221,11 @@ struct Host(Movable):
     var hold: Bool
     var mixer: Optional[Mixer]
     var cue_events: List[Int]
-    var tracks: List[Int]  # stream ids by track, -1 until loaded
-    var track: Int  # the track playing, -1 none
+    var tracks: List[Optional[Int]]  # stream ids by `Track.code()`, None until loaded
+    var track: Optional[Track]  # the track playing
     var track_gain: Float32
     var layers: List[List[Float32]]  # the layered loop's PCM (stereo, the mixer's rate) by layer, empty until loaded
-    var music_id: Int  # the layered loop's track in the mixer's Music, -1 until every layer is loaded
+    var music_id: Optional[Int]  # the layered loop's track in the mixer's Music, None until every layer is loaded
     var leaving: Bool  # the layered loop is being let out: every layer off at the next bar, then the next track
     var played: Int
     var dropped: Int
@@ -212,15 +281,15 @@ struct Host(Movable):
         self.hold = False
         self.mixer = None
         self.cue_events = List[Int]()
-        self.tracks = List[Int]()
+        self.tracks = List[Optional[Int]]()
         for _ in range(TRACK_COUNT):
-            self.tracks.append(-1)
-        self.track = -1
+            self.tracks.append(None)
+        self.track = None
         self.track_gain = 0
         self.layers = List[List[Float32]]()
         for _ in range(LAYER_COUNT):
             self.layers.append(List[Float32]())
-        self.music_id = -1
+        self.music_id = None
         self.leaving = False
         self.played = 0
         self.dropped = 0
@@ -245,60 +314,6 @@ struct Host(Movable):
         self.n_lights = 0
         self.n_lights2d = 0
         self.time = 0
-
-    def __init__(out self, *, deinit move: Self):
-        self.boot = move.boot^
-        self.surface = move.surface^
-        self.width = move.width
-        self.height = move.height
-        self.configured = move.configured
-        self.mode = move.mode^
-        self.controls = move.controls^
-        self.input = move.input^
-        self.input_times = move.input_times^
-        self.scene2d = move.scene2d^
-        self.renderer = move.renderer^
-        self.hud = move.hud^
-        self.font = move.font^
-        self.format = move.format
-        self.art = move.art
-        self.tex = move.tex^
-        self.tex_done = move.tex_done^
-        self.fx = move.fx^
-        self.hud_on = move.hud_on
-        self.demo = move.demo
-        self.hold = move.hold
-        self.mixer = move.mixer^
-        self.cue_events = move.cue_events^
-        self.tracks = move.tracks^
-        self.track = move.track
-        self.track_gain = move.track_gain
-        self.layers = move.layers^
-        self.music_id = move.music_id
-        self.leaving = move.leaving
-        self.played = move.played
-        self.dropped = move.dropped
-        self.rendered = move.rendered
-        self.mix_peak = move.mix_peak
-        self.mix_l = move.mix_l
-        self.mix_r = move.mix_r
-        self.mix = move.mix^
-        self.save = move.save^
-        self.haptic = move.haptic
-        self.capture = move.capture^
-        self.capture_target = move.capture_target^
-        self.capture_req = move.capture_req^
-        self.capture_ptr = move.capture_ptr
-        self.want_capture = move.want_capture
-        self.offscreen = move.offscreen
-        self.frame_ms = move.frame_ms
-        self.step_ms = move.step_ms
-        self.draw_ms = move.draw_ms
-        self.n_items = move.n_items
-        self.n_sprites = move.n_sprites
-        self.n_lights = move.n_lights
-        self.n_lights2d = move.n_lights2d
-        self.time = move.time
 
     def aspect(self) -> Float64:
         return Float64(self.width) / Float64(self.height)
@@ -376,10 +391,11 @@ struct Host(Movable):
             self.save = self.mode.save_state()
         self.mode.save_due = False
 
-    def _ready(self, track: Int) -> Bool:
-        if track < 0 or track >= len(self.tracks):
-            return False
-        return self.tracks[track] >= 0 if track_streamed(track) else self.music_id >= 0
+    def on(self, fx: Fx) -> Bool:
+        return self.fx[fx.code()]
+
+    def _ready(self, track: Track) -> Bool:
+        return self.tracks[track.code()] is not None if track.streamed() else self.music_id is not None
 
     def _music(mut self) raises:
         """The stage's track. A stream fades out, then the next one starts and fades in. The fight rooms share the layered
@@ -388,15 +404,16 @@ struct Host(Movable):
         if not self.mixer:
             return
         ref m = self.mixer.value()
-        var want = self.mode.stage.track
-        if not self._ready(want):
-            want = self.track
-        var layered_now = self.track >= 0 and not track_streamed(self.track)
+        var want = self.track
+        if self._ready(self.mode.stage.track):
+            want = self.mode.stage.track
+        var layered_now = self.track is not None and not self.track.value().streamed()
         if want == self.track and self.leaving:
             self.leaving = False  # back before the loop fell silent: its layers come back on at the next bar
         if want != self.track:
-            if layered_now and not track_streamed(want):
-                self.track = want  # fight to deep: the same loop goes on
+            var next = want.value()  # the stage's track: `want` differs from `track` only then
+            if layered_now and not next.streamed():
+                self.track = next  # fight to deep: the same loop goes on
             elif layered_now:
                 if not self.leaving:
                     self.leaving = True
@@ -409,19 +426,21 @@ struct Host(Movable):
                 if silent:
                     m.music.stop()
                     self.leaving = False
-                    self._begin(want)
+                    self._begin(next)
             else:
                 self.track_gain -= FADE_PER_FRAME
-                if self.track < 0 or self.track_gain <= 0:
-                    if self.track >= 0:
-                        m.stop_stream(self.tracks[self.track])
-                    self._begin(want)
-        elif self.track >= 0 and self.track_gain < 1:
+                if not self.track or self.track_gain <= 0:
+                    if case .some(old) = self.track:
+                        m.stop_stream(self.tracks[old.code()].value())
+                    self._begin(next)
+        elif self.track and self.track_gain < 1:
             self.track_gain = min(self.track_gain + FADE_PER_FRAME, Float32(1.0))
         ref now = self.mixer.value()  # `_begin` may have changed the mixer, so `m` is not used past it
-        if self.track >= 0 and track_streamed(self.track):
-            now.streams[self.tracks[self.track]].gain = max(self.track_gain, Float32(0.0))
-        elif self.track >= 0 and not self.leaving:
+        guard case .some(playing) = self.track else:
+            return
+        if playing.streamed():
+            now.streams[self.tracks[playing.code()].value()].gain = max(self.track_gain, Float32(0.0))
+        elif not self.leaving:
             var mask = self.layer_mask_wanted()
             for i in range(LAYER_COUNT):
                 var on = (mask >> i) & 1 == 1
@@ -431,18 +450,16 @@ struct Host(Movable):
     def layer_mask_wanted(self) -> Int:
         return layer_mask(layer_level(self.mode.game.intensity(), self.track))
 
-    def _begin(mut self, want: Int) raises:
+    def _begin(mut self, want: Track) raises:
         self.track = want
         self.track_gain = 0
-        if want < 0:
-            return
         var mask = self.layer_mask_wanted()
         ref m = self.mixer.value()
-        if track_streamed(want):
-            m.play_stream(self.tracks[want], BUS_MUSIC, 0.0, True)
+        if want.streamed():
+            m.play_stream(self.tracks[want.code()].value(), BUS_MUSIC, 0.0, True)
         else:
             # the loop starts on its first bar with the layers of this moment (a start is on a bar line)
-            m.music.start(self.music_id)
+            m.music.start(self.music_id.value())
             for i in range(LAYER_COUNT):
                 m.music.layer_on[i] = (mask >> i) & 1 == 1
             self.track_gain = 1
@@ -532,7 +549,7 @@ struct Host(Movable):
                     best = i
             used[best] = True
             ref l = all[best]
-            var sh = l.shadow and shadowed < MAX_SHADOWED and self.fx[FX_SHADOW]
+            var sh = l.shadow and shadowed < MAX_SHADOWED and self.on(.shadow)
             if sh:
                 shadowed += 1
             out.append(PointLight(l.pos, Float32(l.radius), l.color, Float32(l.power), sh))
@@ -552,14 +569,14 @@ struct Host(Movable):
         var c = self.mode.stage.view_xy()
         # the moon's shadow map follows the camera in whole metres, so its texels do not crawl while the camera glides
         var sx = Float64(Int(c[0] + 0.5))
-        r.set_shadow(device, sun_shadow_vp(v3(MOON[0], MOON[1], MOON[2]), v3(sx, 6.0, -3.0), 26.0, 44.0), self.fx[FX_SHADOW])
-        var lights = self._lights(c[0]) if self.fx[FX_LIGHTS] else List[PointLight]()
+        r.set_shadow(device, sun_shadow_vp(v3(MOON[0], MOON[1], MOON[2]), v3(sx, 6.0, -3.0), 26.0, 44.0), self.on(.shadow))
+        var lights = self._lights(c[0]) if self.on(.lights) else List[PointLight]()
         self.n_lights = len(lights)
         r.set_lights(device, lights)
-        r.vol_density = 0.008 if self.fx[FX_FOG] else 0.0
-        r.bloom_intensity = 1.1 if self.fx[FX_BLOOM] else 0.0
-        r.lut_amount = 1.0 if self.fx[FX_GRADE] else 0.0
-        r.post_user = self.mode.stage.lens_out(self.mode.game) if self.fx[FX_LENS] else SIMD[DType.float32, 4](-1.0)  # below 0: the stage copies
+        r.vol_density = 0.008 if self.on(.fog) else 0.0
+        r.bloom_intensity = 1.1 if self.on(.bloom) else 0.0
+        r.lut_amount = 1.0 if self.on(.grade) else 0.0
+        r.post_user = self.mode.stage.lens_out(self.mode.game) if self.on(.lens) else SIMD[DType.float32, 4](-1.0)  # below 0: the stage copies
         r.post_time = Float32(self.time)
         r.begin(view)
         var sky = DrawItem(1, cam.position, 0.0, 0.0, 0.0, 1.0, v3(150, 150, 150), v3(1, 1, 1), -1, -1, MAT_SKY, 0)
@@ -570,8 +587,8 @@ struct Host(Movable):
             r.push(it.copy())
         self.scene2d.begin_frame()
         self.mode.scene2d(self.scene2d)
-        self.scene2d.lights.enabled = self.scene2d.lights.enabled and self.fx[FX_LIGHTS2D]
-        if not self.fx[FX_SPRITES]:
+        self.scene2d.lights.enabled = self.scene2d.lights.enabled and self.on(.lights2d)
+        if not self.on(.sprites):
             self.scene2d.sprites.clear()
         self.n_sprites = len(self.scene2d.sprites)
         self.n_lights2d = len(self.scene2d.lights.lights)
@@ -583,7 +600,7 @@ struct Host(Movable):
             list.fill(Rect(w * 0.5 - 250, h - 92, 500, 30), Color(0.02, 0.02, 0.04, 0.72))
             list.text(Rect(w * 0.5 - 236, h - 87, 480, 22), "示範中（自動遊玩）。按 J、空白鍵或手把 A 開始你自己的一局", Color(1.0, 0.86, 0.6, 1.0), 15.0)
         self.hud.value().set(list, Float32(self.width), Float32(self.height))
-        var parts = self.fx[FX_PARTICLES]
+        var parts = self.on(.particles)
         if parts:
             swap(r.passes.second.second.second.system, self.mode.stage.parts)
         try:
@@ -655,7 +672,8 @@ struct Host(Movable):
             if m.event_id(ev.name) is None:
                 _ = m.add_event(ev.copy())
         self.cue_events.clear()
-        for name in cue_names():
+        for cue in materialize[CUES]():
+            var name = String(cue)
             guard case .some(id) = m.event_id(name) else:
                 raise Error("ember: no audio event `" + name + "`")
             self.cue_events.append(id)
@@ -669,7 +687,7 @@ def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
-        out[i] = src[unsafe_offset=i]
+        out[i] = src.unsafe_offset(i)[]
     return out^
 
 
@@ -695,21 +713,22 @@ def ember_load(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64) abi("C") -
     """0 ember.latlas, 1 an .lfont for the HUD, 2 .. 5 the .ltexture of that texture layer (ember/stage.mojo TEX_*).
     0 = ok, -1 = it does not parse."""
     try:
+        guard case .some(what) = Load.from_code(Int(kind)) else:
+            return -1
         var h = _host(app)
         var bytes = _bytes(ptr, length)
-        if kind == 0:
-            h[].mode.bind_art(parse_latlas(bytes), h[].aspect())
-            h[].art = True
-            h[].renderer = None
-        elif kind == 1:
-            _ = SdfFont(bytes.copy())
-            h[].font = bytes^
-            h[].hud = None
-        elif kind >= 2 and Int(kind) < TEX_LAYERS:
-            h[].tex[Int(kind)] = parse_ltexture(bytes)
-            h[].tex_done[Int(kind)] = False
-        else:
-            return -1
+        match what:
+            case .atlas():
+                h[].mode.bind_art(parse_latlas(bytes), h[].aspect())
+                h[].art = True
+                h[].renderer = None
+            case .font():
+                _ = SdfFont(bytes.copy())
+                h[].font = bytes^
+                h[].hud = None
+            case .texture(layer):
+                h[].tex[layer] = parse_ltexture(bytes)
+                h[].tex_done[layer] = False
         return 0
     except e:
         print("ember_load:", e)
@@ -747,10 +766,12 @@ def ember_load_track(app: UInt64, index: Int32, ptr: UInt64, length: UInt64) abi
     """The MP3 of music track `index` (ember/sound.mojo track_name). 0 = ok."""
     try:
         var h = _host(app)
-        if index < 0 or Int(index) >= TRACK_COUNT or not track_streamed(Int(index)):
+        guard case .some(track) = Track.from_code(Int(index)) else:
+            return -1
+        if not track.streamed():
             return -1
         h[].audio()
-        h[].tracks[Int(index)] = h[].mixer.value().add_stream(track_name(Int(index)), _bytes(ptr, length))
+        h[].tracks[track.code()] = h[].mixer.value().add_stream(track_name(track), _bytes(ptr, length))
         return 0
     except e:
         print("ember_load_track:", e)
@@ -786,12 +807,19 @@ def ember_audio_render(app: UInt64, dst: UInt64, frames: Int32) abi("C") -> Int3
 
 @export
 def ember_mix(app: UInt64, which: Int32) abi("C") -> Float64:
-    """Of every frame rendered so far: 0 the peak before the knee, 1 the RMS of the left channel, 2 of the right."""
+    """Of every frame rendered so far: 0 the peak before the knee, 1 the RMS of the left channel, 2 of the right; -1 for
+    another."""
     var h = _host(app)
     var n = Float64(max(h[].rendered, 1))
-    if which == 0:
-        return Float64(h[].mix_peak)
-    return (h[].mix_l / n) ** 0.5 if which == 1 else (h[].mix_r / n) ** 0.5
+    match which:
+        case 0:
+            return Float64(h[].mix_peak)
+        case 1:
+            return (h[].mix_l / n) ** 0.5
+        case 2:
+            return (h[].mix_r / n) ** 0.5
+        case _:
+            return -1.0
 
 
 @export
@@ -811,9 +839,15 @@ def ember_set_frame_ms(app: UInt64, ms: Float64) abi("C"):
 
 @export
 def ember_timing(app: UInt64, which: Int32) abi("C") -> Float64:
-    """0: input, rules and stage of the last frame, ms; 1: the draw (encode and submit), ms."""
+    """0: input, rules and stage of the last frame, ms; 1: the draw (encode and submit), ms; -1 for another."""
     var h = _host(app)
-    return Float64(h[].step_ms) if which == 0 else Float64(h[].draw_ms)
+    match which:
+        case 0:
+            return Float64(h[].step_ms)
+        case 1:
+            return Float64(h[].draw_ms)
+        case _:
+            return -1.0
 
 
 @export
@@ -830,10 +864,10 @@ def ember_release_input(app: UInt64) abi("C"):
 
 @export
 def ember_toggle(app: UInt64, which: Int32, on: Int32) abi("C") -> Int32:
-    """Switch effect `which` (FX_FOG .. FX_SPRITES). Returns the new state, -1 if out of range."""
-    if which < 0 or Int(which) >= FX_COUNT:
+    """Switch effect `which` (`Fx`). Returns the new state, -1 if out of range."""
+    guard case .some(fx) = Fx.from_code(Int(which)) else:
         return -1
-    _host(app)[].fx[Int(which)] = on != 0
+    _host(app)[].fx[fx.code()] = on != 0
     return 1 if on != 0 else 0
 
 
@@ -950,7 +984,7 @@ def ember_stat(app: UInt64, which: Int32) abi("C") -> Int64:
     if which == 19:
         return Int64(h[].rendered)
     if which == 20:
-        return Int64(h[].track)
+        return Int64(h[].track.value().code()) if h[].track else -1
     if which == 21:
         var n = 0
         for c in m.stage.counts:
@@ -972,7 +1006,7 @@ def ember_stat(app: UInt64, which: Int32) abi("C") -> Int64:
     if which == 25:
         return Int64(m.game.intensity())
     if which == 26:
-        return Int64(h[].music_id)
+        return Int64(h[].music_id.or_else(-1))
     return -1
 
 

@@ -142,8 +142,8 @@ def main() raises:
     var worst = 0.0
     var box_texels = 0
     for i in range(8):
-        var a = Float64(f[unsafe_offset=i])
-        var b = Float64(f[unsafe_offset=8 + i])
+        var a = Float64(f.unsafe_offset(i)[])
+        var b = Float64(f.unsafe_offset(8 + i)[])
         var d = abs(a - b)
         if d > worst:
             worst = d

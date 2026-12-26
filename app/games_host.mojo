@@ -153,36 +153,6 @@ struct Host(Movable):
         self.draw_ms = 0
         self.pending = Intent.idle()
 
-    def __init__(out self, *, deinit move: Self):
-        self.boot = move.boot^
-        self.surface = move.surface^
-        self.width = move.width
-        self.height = move.height
-        self.configured = move.configured
-        self.game = move.game^
-        self.view2d = move.view2d^
-        self.last_hash = move.last_hash
-        self.last_sprites = move.last_sprites
-        self.last_lights = move.last_lights
-        self.atlas = move.atlas^
-        self.atlas_nearest = move.atlas_nearest
-        self.input = move.input^
-        self.renderer = move.renderer^
-        self.hud = move.hud^
-        self.font = move.font^
-        self.format = move.format
-        self.hud_on = move.hud_on
-        self.capture = move.capture^
-        self.capture_target = move.capture_target^
-        self.capture_req = move.capture_req^
-        self.capture_ptr = move.capture_ptr
-        self.want_capture = move.want_capture
-        self.offscreen = move.offscreen
-        self.hold = move.hold
-        self.frame_ms = move.frame_ms
-        self.draw_ms = move.draw_ms
-        self.pending = move.pending
-
     def bind(mut self, var atlas: SpriteAtlas) raises:
         match self.game:
             case .delve(ref g):
@@ -342,7 +312,7 @@ def _bytes(ptr: UInt64, length: UInt64) -> List[UInt8]:
     var out = List[UInt8](length=Int(length), fill=0)
     var src = Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
     for i in range(Int(length)):
-        out[i] = src[unsafe_offset=i]
+        out[i] = src.unsafe_offset(i)[]
     return out^
 
 
