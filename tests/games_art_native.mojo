@@ -71,7 +71,7 @@ def main() raises:
     for _ in range(50):
         var s = d.bot_step()
         d.act(s[0], s[1])
-    var da = delve_art.DelveArt(test_atlas(delve_art.art_names()))
+    var da = delve_art.DelveArt(test_atlas(materialize[delve_art.ART]()))
     var f = Scene2D()
     delve_art.setup(f)
     delve_art.draw(d, da, 0, f)
@@ -100,7 +100,7 @@ def main() raises:
 
     # hop: platforms as tiles, the player walks, faces where it ran, jumps
     var h = Hop()
-    var ha = hop_art.HopArt(test_atlas(hop_art.art_names()))
+    var ha = hop_art.HopArt(test_atlas(materialize[hop_art.ART]()))
     var fh = Scene2D()
     hop_art.setup(fh)
     var walked = False
@@ -127,7 +127,7 @@ def main() raises:
 
     # bastion: road on the path, a base and a turret per tower, turrets turn to their target
     var bs = Bastion()
-    var ba = bastion_art.BastionArt(test_atlas(bastion_art.art_names()))
+    var ba = bastion_art.BastionArt(test_atlas(materialize[bastion_art.ART]()))
     var fb = Scene2D()
     bastion_art.setup(fb)
     var flashes = 0
@@ -156,7 +156,7 @@ def main() raises:
     print("native art bastion tick", ticks, "sprites", len(fb.sprites), "flashes", flashes, "towers", len(bs.towers), "enemies", alive, "turned", turned, frame_hash(fb))
 
     # lantern: Mira's four layers at one point, her face per section, light per mood, fog overlay only in fog
-    var la = lantern_art.LanternArt(test_atlas(lantern_art.art_names()))
+    var la = lantern_art.LanternArt(test_atlas(materialize[lantern_art.ART]()))
     var fl = Scene2D()
     lantern_art.setup(fl)
     var g = Lantern()
@@ -180,7 +180,7 @@ def main() raises:
     m.draw2d(fm)
     c.ok(len(fm.sprites) == 0, "mode: nothing before bind_art")
     c.ok(len(m.sprite_atlases()) == 0, "mode: no atlas for the engine before bind_art")
-    m.bind_art(test_atlas(delve_art.art_names()))
+    m.bind_art(test_atlas(materialize[delve_art.ART]()))
     m.draw2d(fm)
     c.ok(len(fm.sprites) > 100, "mode: sprites after bind_art")
     c.ok(len(m.sprite_atlases()) == 1, "mode: GameMode.sprite_atlases hands the bound atlas to the engine")

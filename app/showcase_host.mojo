@@ -40,14 +40,7 @@ comptime Look = ThenPost[Fxaa, ThenPost[Bloom, Grade]]
 comptime Renderer = SceneRendererOf[Passes, Look]
 
 # effect switches, in key order 1 .. 7 (showcase_toggle and the HUD use the same numbers)
-comptime FX_MSAA = 0
-comptime FX_FXAA = 1
-comptime FX_BLOOM = 2
-comptime FX_GRADE = 3
-comptime FX_SHADOW = 4
-comptime FX_LIGHTS = 5
-comptime FX_PARTICLES = 6
-comptime FX_COUNT = 7
+comptime FX_COUNT = 7  # the cases of `Fx`
 
 comptime KEY_SPACE: Int32 = 32
 comptime KEY_1: Int32 = 49
@@ -60,20 +53,72 @@ comptime SKY_HOR = (0.16, 0.17, 0.21)
 comptime SEED: UInt64 = 7
 
 
-def _fx_name(i: Int) -> String:
-    if i == FX_MSAA:
-        return "多重取樣抗鋸齒 MSAA 4x"
-    if i == FX_FXAA:
-        return "快速近似抗鋸齒 FXAA"
-    if i == FX_BLOOM:
-        return "泛光 Bloom"
-    if i == FX_GRADE:
-        return "色彩分級 LUT"
-    if i == FX_SHADOW:
-        return "太陽陰影"
-    if i == FX_LIGHTS:
-        return "點光源 x7"
-    return "粒子（火花、煙、餘燼、塵）"
+enum Fx(Equatable, ImplicitlyCopyable, Writable):
+    """An effect switch, in key order 1 .. 7 (showcase_toggle and the HUD use the same numbers)."""
+
+    case msaa
+    case fxaa
+    case bloom
+    case grade
+    case shadow
+    case lights
+    case particles
+
+    def code(self) -> Int:
+        match self:
+            case .msaa:
+                return 0
+            case .fxaa:
+                return 1
+            case .bloom:
+                return 2
+            case .grade:
+                return 3
+            case .shadow:
+                return 4
+            case .lights:
+                return 5
+            case .particles:
+                return 6
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """None for a number no case has."""
+        match code:
+            case 0:
+                return Self.msaa
+            case 1:
+                return Self.fxaa
+            case 2:
+                return Self.bloom
+            case 3:
+                return Self.grade
+            case 4:
+                return Self.shadow
+            case 5:
+                return Self.lights
+            case 6:
+                return Self.particles
+            case _:
+                return None
+
+    def label(self) -> String:
+        """Its name on the HUD."""
+        match self:
+            case .msaa:
+                return "多重取樣抗鋸齒 MSAA 4x"
+            case .fxaa:
+                return "快速近似抗鋸齒 FXAA"
+            case .bloom:
+                return "泛光 Bloom"
+            case .grade:
+                return "色彩分級 LUT"
+            case .shadow:
+                return "太陽陰影"
+            case .lights:
+                return "點光源 x7"
+            case .particles:
+                return "粒子（火花、煙、餘燼、塵）"
 
 
 struct Host(Movable):
@@ -118,7 +163,7 @@ struct Host(Movable):
         self.format = 0
         self.fx = List[Bool]()
         for i in range(FX_COUNT):
-            self.fx.append(i != FX_FXAA)  # FXAA after MSAA is not an improvement (ludens-engine docs/rendering-tier1.md)
+            self.fx.append(i != Fx.fxaa.code())  # FXAA after MSAA is not an improvement (ludens-engine docs/rendering-tier1.md)
         self.hud_on = True
         self.capture = None
         self.capture_target = None
@@ -132,35 +177,8 @@ struct Host(Movable):
         self.primed = False
         self.hold = False
 
-    def __init__(out self, *, deinit move: Self):
-        self.boot = move.boot^
-        self.surface = move.surface^
-        self.width = move.width
-        self.height = move.height
-        self.configured = move.configured
-        self.scene = move.scene^
-        self.input = move.input^
-        self.renderer = move.renderer^
-        self.renderer_samples = move.renderer_samples
-        self.hud = move.hud^
-        self.font = move.font^
-        self.format = move.format
-        self.fx = move.fx^
-        self.hud_on = move.hud_on
-        self.capture = move.capture^
-        self.capture_target = move.capture_target^
-        self.capture_req = move.capture_req^
-        self.capture_ptr = move.capture_ptr
-        self.want_capture = move.want_capture
-        self.offscreen = move.offscreen
-        self.frame_ms = move.frame_ms
-        self.step_ms = move.step_ms
-        self.draw_ms = move.draw_ms
-        self.primed = move.primed
-        self.hold = move.hold
-
-    def toggle(mut self, i: Int, on: Bool):
-        self.fx[i] = on
+    def on(self, fx: Fx) -> Bool:
+        return self.fx[fx.code()]
 
     def _keys(mut self) raises:
         for i in range(FX_COUNT):
@@ -183,7 +201,7 @@ struct Host(Movable):
             dy = self.input.mouse_dy
         if self.input.mouse_dx != 0 or self.input.mouse_dy != 0:
             self.primed = True
-        self.scene.paused_particles = not self.fx[FX_PARTICLES]
+        self.scene.paused_particles = not self.on(.particles)
         var t0 = perf_counter_ns()
         self.scene.step(0.0 if self.hold else min(dt, 0.1), dx, dy)
         self.step_ms = Float32(Float64(perf_counter_ns() - t0) / 1e6)
@@ -192,7 +210,7 @@ struct Host(Movable):
         return rc
 
     def _ensure(mut self, format: UInt32, view: View) raises:
-        var samples = 4 if self.fx[FX_MSAA] else 1
+        var samples = 4 if self.on(.msaa) else 1
         if self.format != format or self.renderer_samples != samples:
             self.renderer = None
             self.hud = None
@@ -226,13 +244,13 @@ struct Host(Movable):
         var view = View(cam, aspect)
         self._ensure(format, view)
         ref r = self.renderer.value()
-        r.fxaa_strength = 1.0 if self.fx[FX_FXAA] else 0.0
-        r.bloom_intensity = 1.0 if self.fx[FX_BLOOM] else 0.0
-        r.lut_amount = 1.0 if self.fx[FX_GRADE] else 0.0
+        r.fxaa_strength = 1.0 if self.on(.fxaa) else 0.0
+        r.bloom_intensity = 1.0 if self.on(.bloom) else 0.0
+        r.lut_amount = 1.0 if self.on(.grade) else 0.0
         ref device = self.boot.device()
-        r.set_shadow(device, sun_shadow_vp(v3(-0.55, 0.42, 0.5), v3(0.0, 0.0, -2.0), 12.0, 18.0), self.fx[FX_SHADOW])
+        r.set_shadow(device, sun_shadow_vp(v3(-0.55, 0.42, 0.5), v3(0.0, 0.0, -2.0), 12.0, 18.0), self.on(.shadow))
         var lights = List[PointLight]()
-        if self.fx[FX_LIGHTS]:
+        if self.on(.lights):
             for l in self.scene.lights:
                 lights.append(PointLight(l.pos, l.range, l.color, l.intensity))
         r.set_lights(device, lights)
@@ -244,7 +262,7 @@ struct Host(Movable):
         # the scene's particle system is swapped into the pass for the draw and back out after it
         var hud_list = self._hud() if self.hud_on else DrawList()
         self.hud.value().set(hud_list, Float32(self.width), Float32(self.height))
-        var parts = self.fx[FX_PARTICLES]  # off: the pass keeps its own empty system, so none are drawn
+        var parts = self.on(.particles)  # off: the pass keeps its own empty system, so none are drawn
         if parts:
             swap(r.passes.second.second.system, self.scene.particles)
         r.post_time = Float32(self.scene.time)
@@ -272,7 +290,7 @@ struct Host(Movable):
         for i in range(FX_COUNT):
             var yy = y + 8 + line * Float32(i + 1) + 6
             var state = "開" if self.fx[i] else "關"
-            dl.text(Rect(x + 10, yy, w - 20, line), "[" + String(i + 1) + "] " + _fx_name(i) + "：" + state, on_c if self.fx[i] else off_c, size)
+            dl.text(Rect(x + 10, yy, w - 20, line), "[" + String(i + 1) + "] " + Fx.from_code(i).value().label() + "：" + state, on_c if self.fx[i] else off_c, size)
         var yb = y + 8 + line * Float32(FX_COUNT + 1) + 10
         dl.text(Rect(x + 10, yb, w - 20, line), "剛體 " + String(self.scene.body_count()) + " 個，粒子 " + String(self.scene.live_particles()) + " 個", white, size)
         dl.text(Rect(x + 10, yb + line, w - 20, line), "幀時間 " + _ms(self.frame_ms) + " ms（模擬 " + _ms(self.step_ms) + "，繪製 " + _ms(self.draw_ms) + "）", white, size)
@@ -358,9 +376,15 @@ def showcase_set_frame_ms(app: UInt64, ms: Float64) abi("C"):
 
 @export
 def showcase_timing(app: UInt64, which: Int32) abi("C") -> Float64:
-    """0: the scene's step in the last frame, ms; 1: the draw (encode and submit), ms."""
+    """0: the scene's step in the last frame, ms; 1: the draw (encode and submit), ms; -1 for another."""
     var h = _host(app)
-    return Float64(h[].step_ms) if which == 0 else Float64(h[].draw_ms)
+    match which:
+        case 0:
+            return Float64(h[].step_ms)
+        case 1:
+            return Float64(h[].draw_ms)
+        case _:
+            return -1.0
 
 
 @export
@@ -393,18 +417,18 @@ def showcase_load_font(app: UInt64, ptr: UInt64, length: UInt64) abi("C") -> Int
 
 @export
 def showcase_toggle(app: UInt64, which: Int32, on: Int32) abi("C") -> Int32:
-    """Switch effect `which` (FX_MSAA .. FX_PARTICLES, the keys 1 .. 7 minus one). Returns the new state, -1 if out of range."""
-    if which < 0 or Int(which) >= FX_COUNT:
+    """Switch effect `which` (`Fx`, the keys 1 .. 7 minus one). Returns the new state, -1 if out of range."""
+    guard case .some(fx) = Fx.from_code(Int(which)) else:
         return -1
-    _host(app)[].toggle(Int(which), on != 0)
+    _host(app)[].fx[fx.code()] = on != 0
     return 1 if on != 0 else 0
 
 
 @export
 def showcase_fx(app: UInt64, which: Int32) abi("C") -> Int32:
-    if which < 0 or Int(which) >= FX_COUNT:
+    guard case .some(fx) = Fx.from_code(Int(which)) else:
         return -1
-    return 1 if _host(app)[].fx[Int(which)] else 0
+    return 1 if _host(app)[].on(fx) else 0
 
 
 @export

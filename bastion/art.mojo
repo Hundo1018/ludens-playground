@@ -21,13 +21,11 @@ comptime L_FX = 2
 comptime L_UI = 3
 comptime HALF_PI: Float64 = 1.5707963267948966
 
-
-def art_names() -> List[String]:
-    var n = List[String]()
-    for s in ["grass_0", "grass_1", "grass_2", "road", "bush_big", "bush", "rock_0", "rock_1", "base", "turret_archer",
-              "turret_cannon", "soldier_0", "soldier_1", "soldier_2", "soldier_3", "shot", "shell", "flash", "cursor", "white"]:
-        n.append(String(s))
-    return n^
+# every frame of bastion.latlas this file draws from (scripts/game_art.py packs them)
+comptime ART: Array[StaticString, 20] = [
+    "grass_0", "grass_1", "grass_2", "road", "bush_big", "bush", "rock_0", "rock_1", "base", "turret_archer",
+    "turret_cannon", "soldier_0", "soldier_1", "soldier_2", "soldier_3", "shot", "shell", "flash", "cursor", "white",
+]
 
 
 struct BastionArt(Copyable, Movable):

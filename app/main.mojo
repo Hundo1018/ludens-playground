@@ -131,7 +131,7 @@ def playground_delve_art_hash(turns: Int32) abi("C") -> UInt64:
             d.act(s[0], s[1])
         var f = Scene2D()
         delve_art.setup(f)
-        delve_art.draw(d, delve_art.DelveArt(test_atlas(delve_art.art_names())), Int(turns), f)
+        delve_art.draw(d, delve_art.DelveArt(test_atlas(materialize[delve_art.ART]())), Int(turns), f)
         return frame_hash(f)
     except e:
         print("playground_delve_art_hash:", e)
@@ -148,7 +148,7 @@ def playground_hop_art_hash(ticks: Int32) abi("C") -> UInt64:
             h.tick(b[0], b[1], b[2])
         var f = Scene2D()
         hop_art.setup(f)
-        var art = hop_art.HopArt(test_atlas(hop_art.art_names()))
+        var art = hop_art.HopArt(test_atlas(materialize[hop_art.ART]()))
         hop_art.draw(h, art, f)
         return frame_hash(f)
     except e:
@@ -166,7 +166,7 @@ def playground_bastion_art_hash(ticks: Int32) abi("C") -> UInt64:
             b.step()
         var f = Scene2D()
         bastion_art.setup(f)
-        bastion_art.draw(b, bastion_art.BastionArt(test_atlas(bastion_art.art_names())), 3, 2, f)
+        bastion_art.draw(b, bastion_art.BastionArt(test_atlas(materialize[bastion_art.ART]())), 3, 2, f)
         return frame_hash(f)
     except e:
         print("playground_bastion_art_hash:", e)
@@ -185,7 +185,7 @@ def playground_lantern_art_hash(steps: Int32) abi("C") -> UInt64:
             g.choose(0 if i % 2 == 0 else n - 1)
         var f = Scene2D()
         lantern_art.setup(f)
-        lantern_art.draw(g, lantern_art.LanternArt(test_atlas(lantern_art.art_names())), f)
+        lantern_art.draw(g, lantern_art.LanternArt(test_atlas(materialize[lantern_art.ART]())), f)
         return frame_hash(f)
     except e:
         print("playground_lantern_art_hash:", e)

@@ -11,19 +11,14 @@ from games2d.draw2d import begin, put
 from game.lights2d import Light2D
 from game.sprite_atlas import SpriteAtlas
 
-comptime MONSTERS = 7
+comptime MONSTERS: Array[StaticString, 7] = ["rat", "jackal", "bat", "kobold", "goblin", "orc", "orc_warrior"]
 
-
-def art_names() -> List[String]:
-    var n = List[String]()
-    for i in range(4):
-        n.append("floor_" + String(i))
-        n.append("wall_" + String(i))
-    for i in range(5):
-        n.append("torch_" + String(i))
-    for s in ["stairs", "player", "rat", "jackal", "bat", "kobold", "goblin", "orc", "orc_warrior", "white"]:
-        n.append(String(s))
-    return n^
+# every frame of delve.latlas this file draws from (scripts/game_art.py packs them)
+comptime ART: Array[StaticString, 23] = [
+    "floor_0", "wall_0", "floor_1", "wall_1", "floor_2", "wall_2", "floor_3", "wall_3", "torch_0", "torch_1",
+    "torch_2", "torch_3", "torch_4", "stairs", "player", "rat", "jackal", "bat", "kobold", "goblin", "orc",
+    "orc_warrior", "white",
+]
 
 
 def _cell_hash(x: Int, y: Int, salt: Int) -> Int:
@@ -53,7 +48,7 @@ struct DelveArt(Copyable, Movable):
         self.stairs = atlas.frame_index("stairs")
         self.player = atlas.frame_index("player")
         self.monsters = List[Int]()
-        for s in ["rat", "jackal", "bat", "kobold", "goblin", "orc", "orc_warrior"]:
+        for s in materialize[MONSTERS]():
             self.monsters.append(atlas.frame_index(String(s)))
         self.white = atlas.frame_index("white")
 
@@ -109,7 +104,7 @@ def draw(g: Delve, art: DelveArt, frame_n: Int, mut f: Scene2D):
         var a = g.actors[i]
         if a.hp <= 0:
             continue
-        var kind = (i * 3 + g.floor * 2 + a.atk) % MONSTERS
+        var kind = (i * 3 + g.floor * 2 + a.atk) % len(art.monsters)
         _ = put(f, Float64(a.x), -Float64(a.y), 1, art.monsters[kind])
     _ = put(f, Float64(p.x), -Float64(p.y), 1, art.player)
     f.lights.lights.append(Light2D(Float64(p.x), -Float64(p.y), Float64(SIGHT) + 1.5, 1.0, 0.92, 0.78, 1.25))

@@ -114,6 +114,79 @@ comptime C3_W: UInt32 = 960
 comptime C3_H: UInt32 = 540
 
 
+enum AoSource(Equatable, ImplicitlyCopyable, Writable):
+    """Where the ambient-occlusion grid came from."""
+
+    case none
+    case cpu  # ao_bake: the GPU trace could not start, or its result could not be read
+    case gpu
+
+    def code(self) -> Int:
+        """What playground_host_ao_stat tells the page."""
+        match self:
+            case .none:
+                return 0
+            case .cpu:
+                return 1
+            case .gpu:
+                return 2
+
+
+enum Figure(Equatable, ImplicitlyCopyable, Writable):
+    """A skinned character the B1 and B3 checks run on."""
+
+    case cesium
+    case fox
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """1 CesiumMan, 2 Fox (the page's numbers); None for another."""
+        match code:
+            case 1:
+                return Self.cesium
+            case 2:
+                return Self.fox
+            case _:
+                return None
+
+
+union Asset(Copyable, Movable):
+    """What playground_host_asset is given, from its `kind`."""
+
+    case cesium()
+    case fox()
+    case wall()
+    case ground()
+    case fox_texture()
+    case layer(Int)  # the layer's index
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """None for a number that names nothing."""
+        match code:
+            case 1:
+                return Self.cesium()
+            case 2:
+                return Self.fox()
+            case 3:
+                return Self.wall()
+            case 4:
+                return Self.ground()
+            case 5:
+                return Self.fox_texture()
+            case _:
+                if code >= 14 and code < 10 + TEXTURE_LAYERS:
+                    return Self.layer(code - 10)  # V1-V3
+                return None
+
+
+@fieldwise_init
+struct Skins(Copyable, ImplicitlyCopyable, Movable):
+    """The renderer's mesh ids of the two skinned characters."""
+    var cesium: Int
+    var fox: Int
+
+
 struct Host(Movable):
     var boot: GPUBoot
     var surface: Surface
@@ -142,7 +215,7 @@ struct Host(Movable):
     var frame_ms: Float32
     var prot: List[Float64]  # the protagonist: drawn x, z, heading; player x, z; velocity heading (W3 check)
     var audio: Optional[Scene]  # W8: the audio scene (48 kHz), made by playground_host_audio_init
-    var audio_goal: Int  # W8: the clip played when a zone goal is reached; -1 until set
+    var audio_goal: Optional[Int]  # W8: the clip played when a zone goal is reached; None until set
     var audio_played: Int  # W8: sounds started on the scene
     var audio_rendered: Int  # W8: frames rendered for the page's worklet
     var goal_seen: Int  # W8: goals the sound has answered
@@ -151,14 +224,10 @@ struct Host(Movable):
     var fox_clips: List[Character]  # the Fox's Survey (100), Walk (101) and Run (102) from the same file, in that order
     var wall: Optional[List[List[UInt8]]]
     var ground: Optional[List[List[UInt8]]]  # the rock texture for the flat ground tiles (layer 2)
-    var ground_loaded: Bool
     var fox_tex: Optional[List[List[UInt8]]]  # the Fox's own base colour (layer 3), from its GLB
-    var fox_tex_loaded: Bool
     var no_tex: Bool  # debug (?notex): the ground and Fox textures are not uploaded, so the same frame shows the untextured look
     var clock: Float64  # seconds of animation, advanced per frame
-    var placed: Bool  # the meshes and the wall texture are registered with the renderer
-    var skin_cesium: Int
-    var skin_fox: Int
+    var skins: Optional[Skins]  # None until the meshes and the wall texture are registered with the renderer
     var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
     var ext_hist: List[List[CrowdRow]]  # #146: the worker's last four replies, oldest first, each the crowd at a tick
@@ -205,8 +274,8 @@ struct Host(Movable):
     var ao_done: Bool  # the AO grid is set on the mesh pass (once: from the GPU trace when it lands, else the CPU bake)
     var ao_tracer: Optional[RtTracer]  # W10: the compute pipeline of the AO trace, kept while its job is in flight
     var ao_job: Optional[RtJob]  # W10: the AO rays traced on the GPU without blocking; polled once a frame
-    var ao_source: Int  # 0 not set yet, 1 the CPU bake (the GPU trace could not start), 2 the GPU trace
-    var ao_differ: Int  # cells where the GPU grid differs from ao_bake's CPU grid; -1 before the GPU grid lands
+    var ao_source: AoSource
+    var ao_differ: Optional[Int]  # cells where the GPU grid differs from ao_bake's CPU grid; None before the GPU grid lands
     var ao_frames: Int  # frames from the submit to the GPU grid being set
     var net_run: Optional[PredictRun]  # step 8: the three-colour netcode run for player 0 (server, predicted, shown)
     var net_on: Bool  # the markers are drawn while on
@@ -246,7 +315,7 @@ struct Host(Movable):
         self.frame_ms = 0
         self.prot = List[Float64]()
         self.audio = None
-        self.audio_goal = -1
+        self.audio_goal = None
         self.audio_played = 0
         self.audio_rendered = 0
         self.goal_seen = 0
@@ -255,14 +324,10 @@ struct Host(Movable):
         self.fox_clips = List[Character]()
         self.wall = None
         self.ground = None
-        self.ground_loaded = False
         self.fox_tex = None
-        self.fox_tex_loaded = False
         self.no_tex = False
         self.clock = 0.0
-        self.placed = False
-        self.skin_cesium = -1
-        self.skin_fox = -1
+        self.skins = None
         self.crowd = None
         self.town = None
         self.town_motion = None
@@ -311,8 +376,8 @@ struct Host(Movable):
         self.ao_done = False
         self.ao_tracer = None
         self.ao_job = None
-        self.ao_source = 0
-        self.ao_differ = -1
+        self.ao_source = .none
+        self.ao_differ = None
         self.ao_frames = 0
         self.net_run = None
         self.net_on = False
@@ -327,108 +392,6 @@ struct Host(Movable):
         self.drawn = List[Float64]()
         for _ in range(DRAWN_N):
             self.drawn.append(0.0)
-
-    def __init__(out self, *, deinit move: Self):
-        self.boot = move.boot^
-        self.surface = move.surface^
-        self.width = move.width
-        self.height = move.height
-        self.configured = move.configured
-        self.world = move.world^
-        self.input = move.input^
-        self.controls = move.controls^
-        self.renderer = move.renderer^
-        self.hud = move.hud^
-        self.game_format = move.game_format
-        self.capture = move.capture^
-        self.capture_target = move.capture_target^
-        self.capture_req = move.capture_req^
-        self.capture_ptr = move.capture_ptr
-        self.capture_requested = move.capture_requested
-        self.capture_issued = move.capture_issued
-        self.capture_dropped = move.capture_dropped
-        self.offscreen = move.offscreen
-        self.bench_draw = move.bench_draw
-        self.frame_ms = move.frame_ms
-        self.prot = move.prot^
-        self.audio = move.audio^
-        self.audio_goal = move.audio_goal
-        self.audio_played = move.audio_played
-        self.audio_rendered = move.audio_rendered
-        self.goal_seen = move.goal_seen
-        self.cesium = move.cesium^
-        self.fox = move.fox^
-        self.fox_clips = move.fox_clips^
-        self.wall = move.wall^
-        self.ground = move.ground^
-        self.ground_loaded = move.ground_loaded
-        self.fox_tex = move.fox_tex^
-        self.fox_tex_loaded = move.fox_tex_loaded
-        self.no_tex = move.no_tex
-        self.clock = move.clock
-        self.placed = move.placed
-        self.skin_cesium = move.skin_cesium
-        self.skin_fox = move.skin_fox
-        self.crowd = move.crowd^
-        self.crowd_ext = move.crowd_ext
-        self.ext_hist = move.ext_hist.copy()
-        self.ext_ticks = move.ext_ticks.copy()
-        self.ext_req_tick = move.ext_req_tick
-        self.town = move.town^
-        self.town_motion = move.town_motion^
-        self.town_blend = move.town_blend^
-        self.flag_idx = move.flag_idx^
-        self.ik_worst_um = move.ik_worst_um
-        self.ik_raw_um = move.ik_raw_um
-        self.ik_frames = move.ik_frames
-        self.flatmark = move.flatmark
-        self.skymark = move.skymark
-        self.atmo_on = move.atmo_on
-        self.layer_tex = move.layer_tex^
-        self.wall_layers = move.wall_layers
-        self.ik_yaws = move.ik_yaws^
-        self.contacts = move.contacts
-        self.reset_player = move.reset_player
-        self.knock_pending = move.knock_pending
-        self.knock_pos = move.knock_pos
-        self.knock_dir = move.knock_dir
-        self.guard_down = move.guard_down
-        self.knock_kind = move.knock_kind
-        self.knock_frame = move.knock_frame
-        self.knock_yaw = move.knock_yaw
-        self.rag_rest = move.rag_rest^
-        self.rag_now = move.rag_now^
-        self.tex_job = move.tex_job^
-        self.c3_job = move.c3_job^
-        self.shadow = move.shadow^
-        self.shadow_on = move.shadow_on
-        self.ao_on = move.ao_on
-        self.ao_done = move.ao_done
-        self.ao_tracer = move.ao_tracer^
-        self.ao_job = move.ao_job^
-        self.ao_source = move.ao_source
-        self.ao_differ = move.ao_differ
-        self.ao_frames = move.ao_frames
-        self.b3_job = move.b3_job^
-        self.palette_dropped = move.palette_dropped
-        self.tier_near = move.tier_near
-        self.tier_mid = move.tier_mid
-        self.tier_far = move.tier_far
-        self.crowd_culled = move.crowd_culled
-        self.crowd_lod = move.crowd_lod
-        self.palette_used = move.palette_used
-        self.pose_hash = move.pose_hash
-        self.net_run = move.net_run^
-        self.net_on = move.net_on
-        self.fracnet = move.fracnet^
-        self.net_frame = move.net_frame
-        self.loop = move.loop^
-        self.crowd_due = move.crowd_due
-        self.town_prev = move.town_prev^
-        self.town_pose_prev = move.town_pose_prev^
-        self.town_yaw_prev = move.town_yaw_prev^
-        self.crowd_prev = move.crowd_prev^
-        self.drawn = move.drawn^
 
     def _draw(mut self, target: WGPUTextureHandle, format: UInt32) raises:
         var aspect = Float32(self.width) / Float32(self.height)
@@ -589,27 +552,33 @@ struct Host(Movable):
                 var c = Vec3(Real(1.0), Real(0.95), Real(0.9), Real(0.0)) if crate else col
                 self.renderer.value().push(tex(DrawItem(0, pos, qx, qy, qz, qw, half, c), LAYER_PLANKS if crate else LAYER_CONCRETE))
 
+    def figure(self, which: Figure) -> Optional[Character]:
+        """A copy of the character, None until its file is loaded."""
+        match which:
+            case .cesium:
+                return self.cesium.copy()
+            case .fox:
+                return self.fox.copy()
+
     def _register(mut self) raises:
         """Once both characters and the wall are on the page: their meshes and the texture layer go to the renderer.
         The ground texture is uploaded on its own, as soon as both it and the renderer are there."""
-        if self.ground and not self.ground_loaded and self.renderer and not self.no_tex:
+        if self.ground and self.renderer and not self.no_tex and not self.renderer.value().textures.is_loaded(2):
             self.renderer.value().textures.load_layer(self.boot.device(), UInt32(2), self.ground.value().copy())
-            self.ground_loaded = True
-        if self.fox_tex and not self.fox_tex_loaded and self.renderer and not self.no_tex:
+        if self.fox_tex and self.renderer and not self.no_tex and not self.renderer.value().textures.is_loaded(3):
             self.renderer.value().textures.load_layer(self.boot.device(), UInt32(3), self.fox_tex.value().copy())
-            self.fox_tex_loaded = True
         if self.renderer and not self.no_tex:
             for L in range(4, TEXTURE_LAYERS):
                 if not self.renderer.value().textures.is_loaded(L) and len(self.layer_tex[L]) > 0:
                     self.renderer.value().textures.load_layer(self.boot.device(), UInt32(L), self.layer_tex[L].copy())
-        if self.placed or not self.cesium or not self.fox or not self.wall:
+        if self.skins or not self.cesium or not self.fox or not self.wall:
             return
         var c = self.cesium.value().copy()
-        self.skin_cesium = self.renderer.value().meshes.add_skinned(c.positions.copy(), c.normals.copy(), c.uv.copy(), c.joints.copy(), c.weights.copy(), c.indices.copy())
+        var cesium = self.renderer.value().meshes.add_skinned(c.positions.copy(), c.normals.copy(), c.uv.copy(), c.joints.copy(), c.weights.copy(), c.indices.copy())
         var f = self.fox.value().copy()
-        self.skin_fox = self.renderer.value().meshes.add_skinned(f.positions.copy(), f.normals.copy(), f.uv.copy(), f.joints.copy(), f.weights.copy(), f.indices.copy())
+        var fox = self.renderer.value().meshes.add_skinned(f.positions.copy(), f.normals.copy(), f.uv.copy(), f.joints.copy(), f.weights.copy(), f.indices.copy())
         self.renderer.value().textures.load_layer(self.boot.device(), UInt32(1), self.wall.value().copy())
-        self.placed = True
+        self.skins = Skins(cesium, fox)
 
     def _ao_step(mut self, mut m: FrontierMode) raises:
         """W10: the hub floor's AO grid. The first call submits the rays to the GPU (RtTracer.submit, ludens-engine:
@@ -628,7 +597,7 @@ struct Host(Movable):
                 var cells = ao_bake(boxes, AO_N, AO_X0, AO_X0, AO_SIZE)  # ludens-engine#79
                 self.renderer.value().set_ao(self.boot.device(), cells, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
                 m.hud_extra = ["SOFTWARE RAY-TRACED AO"]  # the HUD names the term (a host line, ludens-engine#72)
-                self.ao_source = 1
+                self.ao_source = .cpu
                 self.ao_done = True
                 return
         self.ao_frames += 1
@@ -644,7 +613,7 @@ struct Host(Movable):
             print("W10: the GPU trace's result could not be read, the CPU bake is used:", e)
             self.renderer.value().set_ao(self.boot.device(), cpu, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
             m.hud_extra = ["SOFTWARE RAY-TRACED AO"]
-            self.ao_source = 1
+            self.ao_source = .cpu
             self.ao_done = True
             return
         var differ = 0
@@ -654,7 +623,7 @@ struct Host(Movable):
         self.ao_differ = differ
         self.renderer.value().set_ao(self.boot.device(), gpu, AO_N, AO_N, AO_X0, AO_X0, AO_SIZE, AO_SIZE, True)
         m.hud_extra = ["GPU RAY-TRACED AO"]
-        self.ao_source = 2
+        self.ao_source = .gpu
         self.ao_done = True
 
     def _characters(mut self, player: Vec3, vel: Vec3, view: View, lerp_on: Bool) raises -> Int:
@@ -663,10 +632,11 @@ struct Host(Movable):
         with `lerp_on` the crowd and the town are drawn between their last two steps too. Returns the ns spent
         interpolating them."""
         var interp_ns: Int = 0
-        if not self.placed:
+        guard case .some(skins) = self.skins else:
             return interp_ns
         var c = self.cesium.value().copy()
         var f = self.fox.value().copy()
+        var fox_mat = 1 if self.renderer.value().textures.is_loaded(3) else 0  # 1 once the Fox's texture is up
         var cesium_mat = 1  # LAYER_CESIUM gets no texture (the Cesium logo is not shipped, #144): the engine's white layer fallback
         # #146: with interpolation on, every skinned pose is sampled between the two clip frames around the clock (the clips
         # are 30 fps, the page draws at up to 144 Hz); ?nointerp holds frame floor(clock * fps) as before
@@ -950,7 +920,7 @@ struct Host(Movable):
         self.renderer.value().push(DrawItem(
             -1, fpos, 0.0, sin(half_h), 0.0, cos(half_h),
             Vec3(Real(0.01), Real(0.01), Real(0.01), Real(0.0)), Vec3(Real(0.9), Real(0.85), Real(0.7), Real(0.0)),
-            self.skin_fox, fox_base, 1 if self.fox_tex_loaded else 0, 3,  # material 1 and layer 3 once the Fox's texture is up
+            skins.fox, fox_base, fox_mat, 3,
         ))
         # the protagonist: the Fox at the player's feet. Its heading is the velocity's, kept while the player stands still;
         # the model faces +Z, so a yaw of atan2(vx, vz) about +Y points it along the velocity.
@@ -962,7 +932,7 @@ struct Host(Movable):
         self.renderer.value().push(DrawItem(
             -1, prot_feet, 0.0, sin(ph), 0.0, cos(ph),
             Vec3(Real(0.01), Real(0.01), Real(0.01), Real(0.0)), Vec3(Real(0.9), Real(0.85), Real(0.7), Real(0.0)),
-            self.skin_fox, player_base, 1 if self.fox_tex_loaded else 0, 3,
+            skins.fox, player_base, fox_mat, 3,
         ))
         self.prot = List[Float64]()
         self.prot.append(Float64(prot_feet[0]))
@@ -978,7 +948,7 @@ struct Host(Movable):
             self.renderer.value().push(DrawItem(
                 -1, pos, 0.0, 0.0, 0.0, 1.0,
                 Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), Vec3(Real(0.85), Real(0.9), Real(1.0), Real(0.0)),
-                self.skin_cesium, crowd_bases[k], cesium_mat, LAYER_CESIUM,
+                skins.cesium, crowd_bases[k], cesium_mat, LAYER_CESIUM,
             ))
 
         for k in range(len(town_rows)):
@@ -991,13 +961,13 @@ struct Host(Movable):
                 -1, pos, 0.0, sin(hy), 0.0, cos(hy),
                 Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
                 Vec3(Real(1.0), Real(0.45), Real(0.4), Real(0.0)) if k == town_guard else Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
-                self.skin_cesium, town_bases[k], cesium_mat, LAYER_CESIUM,
+                skins.cesium, town_bases[k], cesium_mat, LAYER_CESIUM,
             ))
         for base in rag_items:
             self.renderer.value().push(DrawItem(
                 -1, Vec3(Real(0.0), Real(0.0), Real(0.0), Real(0.0)), 0.0, 0.0, 0.0, 1.0,
                 Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), Vec3(Real(1.0), Real(0.45), Real(0.4), Real(0.0)),
-                self.skin_cesium, base, cesium_mat, LAYER_CESIUM,
+                skins.cesium, base, cesium_mat, LAYER_CESIUM,
             ))
         # E2: the ramps (each a thin box turned about +z so its top rises 20 degrees along +x through the walker's feet)
         # and the two walkers, the IK one tinted green, the plain one grey
@@ -1014,7 +984,7 @@ struct Host(Movable):
                 -1, base, 0.0, sin(hy), 0.0, cos(hy),
                 Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
                 Vec3(Real(0.8), Real(1.0), Real(0.8), Real(0.0)) if side == 0 else Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
-                self.skin_cesium, ik_bases[side], cesium_mat, LAYER_CESIUM,
+                skins.cesium, ik_bases[side], cesium_mat, LAYER_CESIUM,
             ))
         return interp_ns
 
@@ -1130,8 +1100,8 @@ struct Host(Movable):
         var gc = self.world.value().world.goal_count
         while self.goal_seen < gc:
             self.goal_seen += 1
-            if self.audio_goal >= 0:
-                self.audio.value().play(self.audio_goal, 1.0)
+            if case .some(clip) = self.audio_goal:
+                self.audio.value().play(clip, 1.0)
                 self.audio_played += 1
 
     def _frame_draw(mut self) raises -> Int32:
@@ -1352,9 +1322,9 @@ def playground_host_ao_stat(app: UInt64, which: Int32) abi("C") -> Int32:
     differs from the CPU bake (-1 before it lands), 2 frames from the submit to the grid. -1 for another which."""
     var h = _host(app)
     if which == 0:
-        return Int32(h[].ao_source)
+        return Int32(h[].ao_source.code())
     if which == 1:
-        return Int32(h[].ao_differ)
+        return Int32(h[].ao_differ.or_else(-1))
     if which == 2:
         return Int32(h[].ao_frames)
     return -1
@@ -1444,24 +1414,25 @@ def playground_host_asset(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64)
         var bytes = List[UInt8](length=Int(length), fill=0)
         for i in range(Int(length)):
             bytes[i] = src.unsafe_offset(i)[]
-        if kind == 1:
-            h[].cesium = parse_character(bytes, 101)  # the CMU walk, retargeted in place (step 6.2)
-        elif kind == 2:
-            h[].fox = parse_character(bytes, 101)  # the Walk clip: the converter writes Survey 100, Walk 101, Run 102
-            h[].fox_clips = List[Character]()
-            h[].fox_clips.append(parse_character(bytes, 100))
-            h[].fox_clips.append(parse_character(bytes, 101))
-            h[].fox_clips.append(parse_character(bytes, 102))
-        elif kind == 3:
-            h[].wall = parse_ltexture(bytes)
-        elif kind == 4:
-            h[].ground = parse_ltexture(bytes)
-        elif kind == 5:
-            h[].fox_tex = parse_ltexture(bytes)
-        elif kind >= 14 and kind < 10 + TEXTURE_LAYERS:
-            h[].layer_tex[Int(kind) - 10] = parse_ltexture(bytes)  # V1-V3: a texture for layer kind - 10
-        else:
+        guard case .some(what) = Asset.from_code(Int(kind)) else:
             raise Error("playground_host_asset: unknown kind " + String(kind))
+        match what:
+            case .cesium():
+                h[].cesium = parse_character(bytes, 101)  # the CMU walk, retargeted in place (step 6.2)
+            case .fox():
+                h[].fox = parse_character(bytes, 101)  # the Walk clip: the converter writes Survey 100, Walk 101, Run 102
+                h[].fox_clips = List[Character]()
+                h[].fox_clips.append(parse_character(bytes, 100))
+                h[].fox_clips.append(parse_character(bytes, 101))
+                h[].fox_clips.append(parse_character(bytes, 102))
+            case .wall():
+                h[].wall = parse_ltexture(bytes)
+            case .ground():
+                h[].ground = parse_ltexture(bytes)
+            case .fox_texture():
+                h[].fox_tex = parse_ltexture(bytes)
+            case .layer(index):
+                h[].layer_tex[index] = parse_ltexture(bytes)
         return 0
     except e:
         print("playground_host_asset:", e)
@@ -1687,7 +1658,7 @@ def playground_host_crowd(app: UInt64, n: Int32) abi("C") -> Int32:
     if n == 0:
         h[].crowd = None
         return 0
-    if h[].placed:
+    if h[].skins:
         var per = h[].cesium.value().copy().joint_count
         var fixed = per + h[].fox.value().copy().joint_count
         var residents = 0
@@ -1893,12 +1864,11 @@ def playground_host_b1_check(app: UInt64, which: Int32) abi("C") -> Float64:
     the CPU reference, against root_transform * p. which: 1 CesiumMan, 2 Fox. The largest difference, or -1 if the
     character is not loaded."""
     var h = _host(app)
-    if which == 1 and not h[].cesium:
+    guard case .some(figure) = Figure.from_code(Int(which)) else:
         return -1.0
-    if which == 2 and not h[].fox:
+    guard case .some(c) = h[].figure(figure) else:
         return -1.0
     try:
-        var c = h[].cesium.value().copy() if which == 1 else h[].fox.value().copy()
         var pal = rest_palette(c)
         var root = palette_to_mats(c.root)[0].copy()
         var rest = List[Vec3]()
@@ -1977,7 +1947,7 @@ def _start_texture_readback(mut h: Host) raises:
 def playground_host_texture_start(app: UInt64) abi("C") -> Int32:
     """C2 on the page: start reading layer 1 (mip 0 and mip 4) back from the GPU. 0 started, -1 not ready."""
     var h = _host(app)
-    if not h[].renderer or not h[].placed:
+    if not h[].renderer or not h[].skins:
         return -1
     try:
         _start_texture_readback(h[])
@@ -2078,12 +2048,11 @@ def playground_host_b3_start(app: UInt64, which: Int32, frame: Int32) abi("C") -
     """B3 (design 1.10): start one (character, clip frame) pair. which: 1 CesiumMan, 2 Fox. The CPU reference runs now;
     the GPU compute job is submitted and collected by playground_host_b3_result. 0 started, -1 not ready."""
     var h = _host(app)
-    if which == 1 and not h[].cesium:
+    guard case .some(figure) = Figure.from_code(Int(which)) else:
         return -1
-    if which == 2 and not h[].fox:
+    guard case .some(c) = h[].figure(figure) else:
         return -1
     try:
-        var c = h[].cesium.value().copy() if which == 1 else h[].fox.value().copy()
         var pal = pose_palette_frame(c, Int(frame))
         var rest = List[Vec3]()
         var n = len(c.positions) // 3
@@ -2095,7 +2064,7 @@ def playground_host_b3_start(app: UInt64, which: Int32, frame: Int32) abi("C") -
         var cpu = cpu_skinner.skin(h[].boot.device(), pal, rest, joints, weights)
         var gpu = GpuSkinning(h[].boot.device())
         var job = gpu.submit(h[].boot.device(), pal, rest, joints, weights)
-        var scale = 0.01 if which == 2 else 1.0
+        var scale = 0.01 if figure == .fox else 1.0
         h[].b3_job = B3Job(cpu^, job^, scale)
         return 0
     except e:
@@ -2354,7 +2323,7 @@ def playground_host_audio_clip(app: UInt64, ptr: UInt64, frames: Int32) abi("C")
 @export
 def playground_host_audio_goal(app: UInt64, clip: Int32) abi("C") -> Int32:
     """The clip played when a zone goal is reached."""
-    _host(app)[].audio_goal = Int(clip)
+    _host(app)[].audio_goal = Optional(Int(clip)) if clip >= 0 else None
     return 0
 
 

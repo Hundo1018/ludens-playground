@@ -53,11 +53,11 @@ def frame_hash(f: Scene2D) -> UInt64:
     return h
 
 
-def test_atlas(names: List[String]) -> SpriteAtlas:
+def test_atlas[n: Int](names: Array[StaticString, n]) -> SpriteAtlas:
     """An atlas with one 32 x 32 frame per name and no pixels worth drawing: what the native tests bind the art to."""
     var a = SpriteAtlas(32, 32)
-    for n in names:
-        _ = a.add_frame(n, AtlasFrame(0, 0, 32, 32, 16, 16, 100))
+    for name in names:
+        _ = a.add_frame(String(name), AtlasFrame(0, 0, 32, 32, 16, 16, 100))
     return a^
 
 

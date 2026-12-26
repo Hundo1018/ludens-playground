@@ -112,11 +112,53 @@ comptime SND_UI_PICK = 37
 comptime SND_CRACK = 38
 comptime SND_COUNT = 39
 
-comptime TRACK_CALM = 0
-comptime TRACK_FIGHT = 1
-comptime TRACK_DEEP = 2
-comptime TRACK_BOSS = 3
-comptime TRACK_END = 4
+
+
+enum Track(Equatable, ImplicitlyCopyable, Writable):
+    """The music of a room."""
+
+    case calm
+    case fight
+    case deep
+    case boss
+    case end
+
+    def code(self) -> Int:
+        """Its number for the page and the state hash."""
+        match self:
+            case .calm:
+                return 0
+            case .fight:
+                return 1
+            case .deep:
+                return 2
+            case .boss:
+                return 3
+            case .end:
+                return 4
+
+    @staticmethod
+    def from_code(code: Int) -> Optional[Self]:
+        """None for a number no case has."""
+        match code:
+            case 0:
+                return Self.calm
+            case 1:
+                return Self.fight
+            case 2:
+                return Self.deep
+            case 3:
+                return Self.boss
+            case 4:
+                return Self.end
+            case _:
+                return None
+
+    def streamed(self) -> Bool:
+        """A stream; the fight rooms are the layered loop (ember/sound.mojo)."""
+        return self != .fight and self != .deep
+
+
 
 # burst emitter pools
 comptime FX_SPARK = 0  # a blow: white and cyan
@@ -386,7 +428,7 @@ struct Stage(Movable):
     var zoom: Float64  # added to HALF_H; a heavy hit pulls it in, it springs back
     var statics: List[DrawItem]  # the room's boxes, rebuilt on `What.room`
     var sounds: List[Snd]
-    var track: Int
+    var track: Track
     var lens: SIMD[DType.float32, 4]  # fringe, hurt edge, grey, flash
     var fade: Real  # 1: black (a room starts), falls to 0
     var flare: Real  # every torch burns higher: a room cleared
@@ -425,7 +467,7 @@ struct Stage(Movable):
         self.zoom = 0.0
         self.statics = List[DrawItem]()
         self.sounds = List[Snd]()
-        self.track = TRACK_CALM
+        self.track = .calm
         self.lens = SIMD[DType.float32, 4](0.0)
         self.fade = 1.0
         self.flare = 0.0
@@ -608,7 +650,7 @@ struct Stage(Movable):
             mx += 7
             mi += 1
         self.cam.set_room(0.0, -2.0, Float64(w), Float64(room.height), RoomChange.cut)
-        self.track = TRACK_CALM if shrine else (TRACK_BOSS if boss else (TRACK_FIGHT if room.index < 3 else TRACK_DEEP))
+        self.track = Track.calm if shrine else (Track.boss if boss else (Track.fight if room.index < 3 else Track.deep))
         self.fade = 1.0
 
     # ---- events -----------------------------------------------------------------------------------------------------
@@ -837,7 +879,7 @@ struct Stage(Movable):
                 self._sound(SND_WIN, ev.x, ev.y, 2)
                 self.time.slow_motion(1, 4, 120)
                 self.lens[3] = 0.9
-                self.track = TRACK_END
+                self.track = .end
                 self.flare = 1.0
             case .heal():
                 self._sound(SND_HEAL, ev.x, ev.y, -2)
@@ -1310,7 +1352,7 @@ struct Stage(Movable):
     def hash(self) -> UInt64:
         """What the stage holds, for the native and wasm64 comparison: counts and the particles' state."""
         var h = UInt64(14695981039346656037)
-        for v in [self.ticks, self.vis.entity_count(), len(self.statics), self.track, self.parts.live_total, Int(self.shake.trauma * 1000)]:
+        for v in [self.ticks, self.vis.entity_count(), len(self.statics), self.track.code(), self.parts.live_total, Int(self.shake.trauma * 1000)]:
             h = (h ^ UInt64(v)) * 0x100000001B3
         for c in self.counts:
             h = (h ^ UInt64(c)) * 0x100000001B3
