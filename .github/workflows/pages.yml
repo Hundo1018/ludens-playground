@@ -116,6 +116,10 @@ jobs:
             pixi run --manifest-path engine/pixi.toml -e wasm node scripts/crowd_worker_check.mjs \
               "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 300 || exit 1
           done
+      - name: "Crowd tiers (A2, #155): 2,000 members, the camera moving: a tier change moves no member farther than a step and no vertex farther than an ordinary frame, and is not undone at once (scripts/crowd_tier_check.mjs)"
+        run: |
+          pixi run --manifest-path engine/pixi.toml -e wasm node scripts/crowd_tier_check.mjs \
+            "$(which google-chrome || which chromium)" "http://127.0.0.1:8150/index.html" 900
       - name: "Guard: a player in the town square is touched once and sent back to the hub (scripts/guard_check.mjs, three runs nightly, one on a PR or push)"
         run: |
           for i in $(seq "$RUNS"); do

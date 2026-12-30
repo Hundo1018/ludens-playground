@@ -36,6 +36,8 @@ from app.mesh_pass import vertex_normals
 from app.palette_table import PaletteTable
 from net_frontier import run_session, script, NP, FrontierSim
 from gameplay.netcode import SnapshotClient
+from app.crowd_probe import PROBE_HEAD, probe_rows, probe_vertices
+from app.crowd_tiers import CrowdTiers
 from crowd import CrowdState, CrowdRow, positions_hash
 from town import Town, RESIDENTS, CONTACT_R
 from geometry.mat import Mat4, transform_point4
@@ -261,11 +263,12 @@ struct Host(Movable):
     var c3_job: Optional[C3Job]
     var b3_job: Optional[B3Job]
     var palette_dropped: Int  # skinned members that did not fit PALETTE_MATRICES, counted since the page started
-    var tier_near: Int  # crowd members drawn in the near tier last frame (reference baseline A)
-    var tier_mid: Int
-    var tier_far: Int
+    var tiers: CrowdTiers  # which tier each crowd member is in (reference baselines A and A2)
     var crowd_culled: Int  # W11: crowd members outside the view, not skinned, counted since the page started
     var crowd_lod: Bool  # W11: the far-member LOD is on (default); playground_host_crowd_lod(app, 0) turns it off for the palette-drop check
+    var crowd_probe: Bool  # #155: keep what each member was drawn as (scripts/crowd_tier_check.mjs)
+    var probe_verts: List[Int]
+    var probe: List[Float32]
     var palette_used: Int  # matrices in the last frame's skinned palette
     var pose_hash: UInt32  # FNV-1a of the three characters' palette matrices last frame (the idle-animation check)
     var shadow: Optional[ShadowPass]  # the sun's depth pass into the mesh pass's shadow map; made on the first shadowed frame
@@ -363,11 +366,12 @@ struct Host(Movable):
         self.c3_job = None
         self.b3_job = None
         self.palette_dropped = 0
-        self.tier_near = 0
-        self.tier_mid = 0
-        self.tier_far = 0
+        self.tiers = CrowdTiers()
         self.crowd_culled = 0
         self.crowd_lod = True
+        self.crowd_probe = False
+        self.probe_verts = List[Int]()
+        self.probe = List[Float32]()
         self.palette_used = 0
         self.pose_hash = 0
         self.shadow = None
@@ -668,7 +672,10 @@ struct Host(Movable):
         # the clock's fraction of a clip frame: every crowd member and town resident on the default clip shares it, so
         # the palette table still keys on the whole frame
         var clip_f = self.clock * Float64(c.fps)
-        var crowd_frac = (clip_f - Float64(Int(clip_f))) if lerp_on else 0.0
+        # a clock a rounding error short of a whole frame counts as that frame: its fraction (0.99999999999999) added to the
+        # clip's last frame rounds to the frame past the end, which pose_palette_blend refuses, and the page stopped there
+        var clip_frame = Int(clip_f + 1e-6)
+        var crowd_frac = max(0.0, clip_f - Float64(clip_frame)) if lerp_on else 0.0
         var crowd_bases = List[Int]()
         var crowd_idx = List[Int]()  # the row of each base: the members the palette holds, in the frustum
         if self.crowd:
@@ -741,12 +748,11 @@ struct Host(Movable):
                         crowd_rows[k].x = self.crowd_prev[k].x + (crowd_rows[k].x - self.crowd_prev[k].x) * Real(a)
                         crowd_rows[k].z = self.crowd_prev[k].z + (crowd_rows[k].z - self.crowd_prev[k].z) * Real(a)
                 interp_ns += perf_counter_ns() - ti
-            # Tiers (reference baseline A, after AC Unity's crowd: 40 full AIs, 120 high-res models, the rest low-res). The
-            # visible members are ordered by whole metres to the eye (a counting sort over HIST_BINS one-metre bins, O(n)).
-            # The nearest NEAR_TIER and the next MID_TIER get their own pose at their own clip phase; the rest are far and
-            # share one table of TABLE_FRAMES poses of the walk clip (slot = clip offset mod TABLE_FRAMES), so the palette
-            # does not grow with the crowd. A near or mid member that would not fit the palette is dropped with the rest
-            # after it and counted in palette_dropped.
+            # Tiers (reference baseline A): app/crowd_tiers.mojo ranks the crowd by distance, with hysteresis (#155). Every tier
+            # draws a member at its own clip phase: poses are shared by clip frame, so the whole crowd needs at most one per
+            # frame of the walk clip (33) whatever its size. The far tier had 16 phases of its own before, and a member that
+            # crossed into or out of it jumped to another part of its stride (#155: a vertex moved up to 650 mm in a frame,
+            # 44 mm in an ordinary one).
             # W11 LOD: a member outside the view (20 % margin) gets no pose and no draw; its row is still stepped.
             var sx = Float64(0)
             var sz = Float64(0)
@@ -756,74 +762,42 @@ struct Host(Movable):
             self.drawn[DRAWN_CROWD_X] = sx
             self.drawn[DRAWN_CROWD_Z] = sz
             var vis = List[Int]()
-            var dist = List[Int]()
+            var dist = List[Float64](capacity=len(crowd_rows))
             for k in range(len(crowd_rows)):
+                var dx = Float64(crowd_rows[k].x) - Float64(view.eye[0])
+                var dz = Float64(crowd_rows[k].z) - Float64(view.eye[2])
+                dist.append(sqrt(dx * dx + dz * dz))
                 var inside = True
                 if self.crowd_lod:
                     var cp = view.project(Vec3(Real(crowd_rows[k].x), Real(0.9), Real(crowd_rows[k].z), Real(0.0)))
                     inside = cp.w > view.near and abs(cp.x) <= cp.w * Real(1.2) and abs(cp.y) <= cp.w * Real(1.2)
-                if not inside:
+                if inside:
+                    vis.append(k)
+                else:
                     self.crowd_culled += 1
-                    continue
-                var dx = Float64(crowd_rows[k].x) - Float64(view.eye[0])
-                var dz = Float64(crowd_rows[k].z) - Float64(view.eye[2])
-                vis.append(k)
-                dist.append(min(Int((dx * dx + dz * dz) ** 0.5), HIST_BINS - 1))
-            var start = List[Int]()
-            for _ in range(HIST_BINS + 1):
-                start.append(0)
-            for d in dist:
-                start[d + 1] += 1
-            for b in range(HIST_BINS):
-                start[b + 1] += start[b]
-            var order = List[Int]()
-            for _ in range(len(vis)):
-                order.append(0)
-            for i in range(len(vis)):
-                order[start[dist[i]]] = vis[i]
-                start[dist[i]] += 1
-            self.tier_near = 0
-            self.tier_mid = 0
-            self.tier_far = 0
+            self.tiers.rank(dist)
+            var order = self.tiers.draw_order(vis)
             # B5 (ludens-engine#71, #87): the crowd's poses go through the engine's PaletteTable, keyed by the walk clip's
-            # frame, so members (near, mid and the far table's slots) that show the same frame share one copy of it
+            # frame, so members that show the same frame share one copy of it
             var table = PaletteTable(PALETTE_MATRICES)
             table.begin()
             _ = table.add(-1, pal)  # the characters above, at base 0 as before
-            var slot_bases = List[Optional[Int]]()
             for j in range(len(order)):
                 var k = order[j]
-                if j < NEAR_TIER + MID_TIER:
-                    var fr = (Int(self.clock * Float64(c.fps)) + crowd_rows[k].offset) % c.frames
-                    var b = table.find(fr)
-                    if b is None:
-                        b = table.add(fr, pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac))
-                    guard case .some(base) = b else:
-                        self.palette_dropped += len(order) - j
-                        break
-                    crowd_bases.append(base)
-                    crowd_idx.append(k)
-                    if j < NEAR_TIER:
-                        self.tier_near += 1
-                    else:
-                        self.tier_mid += 1
-                else:
-                    if len(slot_bases) == 0:
-                        var now = Int(self.clock * Float64(c.fps))
-                        for tf in range(TABLE_FRAMES):
-                            var tfr = (now + tf * c.frames // TABLE_FRAMES) % c.frames
-                            var tb = table.find(tfr)
-                            if tb is None:
-                                tb = table.add(tfr, pose_palette_blend(c, c.clip, Float64(tfr) + crowd_frac))
-                            slot_bases.append(tb)
-                        if None in slot_bases:
-                            self.palette_dropped += len(order) - j
-                            break
-                    var slot = ((crowd_rows[k].offset % TABLE_FRAMES) + TABLE_FRAMES) % TABLE_FRAMES
-                    crowd_bases.append(slot_bases[slot].value())
-                    crowd_idx.append(k)
-                    self.tier_far += 1
+                var fr = (clip_frame + crowd_rows[k].offset) % c.frames
+                var b = table.find(fr)
+                if b is None:
+                    b = table.add(fr, pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac))
+                guard case .some(base) = b else:
+                    self.palette_dropped += len(order) - j
+                    break
+                crowd_bases.append(base)
+                crowd_idx.append(k)
             pal = table.palette.copy()
+            if self.crowd_probe:
+                if len(self.probe_verts) == 0:
+                    self.probe_verts = probe_vertices(c)
+                self.probe = probe_rows(c, self.probe_verts, pal, crowd_rows, crowd_idx, crowd_bases, self.tiers)
             crowd_hi = len(pal)
         # the town (plan stage 3): 24 residents and the guard, each a CesiumMan at its ORCA position, its clip phase spread
         var town_rows = List[Vec3]()
@@ -854,7 +828,7 @@ struct Host(Movable):
                         pal.extend(tb.palette(k, tm, c))
                         town_yaw.append(Float64(tb.drawn_yaw(k, tm)))
                 else:
-                    var fr = (Int(self.clock * Float64(c.fps)) + 7 * k) % c.frames
+                    var fr = (clip_frame + 7 * k) % c.frames
                     pal.extend(pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac) if lerp_on else pose_palette_frame(c, fr))
                     town_yaw.append(0.0)
                 var ti = perf_counter_ns()
@@ -881,7 +855,7 @@ struct Host(Movable):
         if len(c.motion) > 1:
             ref clip = c.motion[1]  # the slow walk (kind 102)
             var nfr = len(clip) // (10 * c.joint_count)
-            var fr = Int(self.clock * Float64(c.fps)) % nfr
+            var fr = clip_frame % nfr
             var ik_frac = crowd_frac  # the same clock and fps
             if len(self.ik_yaws) != nfr:
                 var cc = c.copy()
@@ -1159,10 +1133,6 @@ comptime IK_RAMP_DEG = 20.0
 
 # the skinned palette holds this many matrices (the engine's limit); a member takes one matrix per joint
 comptime PALETTE_MATRICES = 4096
-comptime NEAR_TIER = 40  # crowd tiers (reference baseline A): own pose, nearest
-comptime MID_TIER = 120  # own pose, next nearest
-comptime TABLE_FRAMES = 16  # far members share this many poses of the walk clip
-comptime HIST_BINS = 64  # one-metre distance bins for the tier ordering; farther than 63 m falls in the last
 # #126: the last draw's numbers (playground_host_drawn)
 comptime DRAWN_CAM_X = 0
 comptime DRAWN_CAM_Y = 1
@@ -1664,10 +1634,12 @@ def playground_host_crowd(app: UInt64, n: Int32) abi("C") -> Int32:
         var residents = 0
         if h[].town:
             residents = len(h[].town.value().crowd.pos)
-        var need = fixed + (residents + min(Int(n), NEAR_TIER + MID_TIER)) * per + TABLE_FRAMES * per  # far members share the table
+        var poses = min(Int(n), h[].cesium.value().frames)  # members at the same clip frame share a pose
+        var need = fixed + (residents + poses) * per
         if need > PALETTE_MATRICES:
             return -4
     try:
+        h[].tiers = CrowdTiers()
         h[].crowd = CrowdState(Int(n), h[].world.value().world.static_boxes(-20.0, -20.0, 20.0, 20.0, 1.0))
         return n
     except e:
@@ -1680,11 +1652,11 @@ def playground_host_crowd_tiers(app: UInt64, which: Int32) abi("C") -> Int32:
     """Reference baseline A: crowd members drawn last frame in tier which (0 near, 1 mid, 2 far). -1 for another which."""
     var h = _host(app)
     if which == 0:
-        return Int32(h[].tier_near)
+        return Int32(h[].tiers.near)
     if which == 1:
-        return Int32(h[].tier_mid)
+        return Int32(h[].tiers.mid)
     if which == 2:
-        return Int32(h[].tier_far)
+        return Int32(h[].tiers.far)
     return -1
 
 
@@ -1825,6 +1797,29 @@ def playground_host_crowd_lod(app: UInt64, on: Int32) abi("C") -> Int32:
     palette-drop path can be checked from any camera. Returns the setting."""
     _host(app)[].crowd_lod = on != 0
     return on
+
+
+@export
+def playground_host_crowd_probe(app: UInt64, on: Int32) abi("C") -> Int32:
+    """#155: keep what each crowd member was drawn as, for a check (on=1; off by default). Returns the setting."""
+    _host(app)[].crowd_probe = on != 0
+    return on
+
+
+@export
+def playground_host_crowd_probe_ptr(app: UInt64) abi("C") -> UInt64:
+    """#155: the last drawn frame's probe (app/crowd_probe.mojo): one row of playground_host_crowd_probe_stride f32 per
+    member (tier 0 near, 1 mid, 2 far; x; z; palette base, -1 not drawn; then world x y z of each probe vertex). 0 before
+    the first frame. Valid until the next frame."""
+    var h = _host(app)
+    return UInt64(Int(h[].probe.unsafe_ptr())) if len(h[].probe) > 0 else 0
+
+
+@export
+def playground_host_crowd_probe_stride(app: UInt64) abi("C") -> Int32:
+    """#155: floats per member in the probe; 0 before the first frame."""
+    var n = len(_host(app)[].probe_verts)
+    return Int32(PROBE_HEAD + 3 * n) if n > 0 else 0
 
 
 @export

@@ -23,7 +23,7 @@ game's code at `main` after the V chain (#92-#95).
 | B2 | textured primitives: the unit sphere (`app/meshes.mojo`), `_meshify`, the missing-layer fallback and layer table (`app/host.mojo`) | ~86 | ludens-engine `render3d` | `ArenaRenderer` draws material > 0 only for mesh items; a textured box or sphere needs the game to turn it into one | migrate now |
 | B3 | AO bake (`app/ao_grid.mojo` CPU, `app/rt_gpu.mojo` GPU trace) | 277 | ludens-engine `app/` | `MeshPass.set_ao` takes a grid, nothing makes one | issue |
 | B4 | asset formats and pose palettes (`app/frontier_assets.mojo`: `.lcharacter`, `.ltexture`, `locals_at`, `strip_root_xz`, `pose_palette_clip`) and the converters (`scripts/convert_glb.py`, `convert_texture.py`, `extract_glb_texture.py`, `retarget.py`, `convert_amc.py`, `convert_wav.py`, `motion_fk.py`, `convert_font.py`) | 230 Mojo + 2029 Python | ludens-engine | the engine's page loader (`loadAsset`) checks hashes but reads no format | issue (large, mechanical) |
-| B5 | crowd pose table and tiers (`app/host.mojo`) | ~57 | ludens-engine render | ludens-engine #71 | issue exists |
+| B5 | crowd pose table and tiers (`app/crowd_tiers.mojo`, `app/host.mojo`) | ~70 | ludens-engine render | ludens-engine #71 | issue exists |
 | B6 | pose-level two-bone IK, pelvis drop (`app/foot_ik.mojo`) | 192 | ludens-core `procedural.ik` | ludens-engine #76 | migrate the pose step now (`two_bone_pose`) |
 | B7 | ragdoll in an `EmbedWorld`, skinned to its bodies (`app/rag_skin.mojo`) | 99 | ludens-core `embed` / `gameplay.ragdoll` | ludens-engine #74 | issue exists |
 | B8 | fractured world as a net state: quantised poses, the scratch-world fixed point (`app/net_fracture.mojo` FractureSim) | ~180 | ludens-core `embed` | ludens-engine #75 | issue exists |
