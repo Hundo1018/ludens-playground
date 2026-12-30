@@ -7,8 +7,8 @@
 //        [frames] [report only: 1]
 // Checks, per thread:
 //   - each of the four crossings happens at least MIN_EACH times;
-//   - position: a member that crosses moves no farther than one step (1.4 m/s for one tick); in the Worker's crowd, whose
-//     late replies move everyone more than a step, no farther than the members that did not cross in that frame;
+//   - position: a member that crosses moves no farther than one step (1.4 m/s for one tick); in the Worker's crowd, which
+//     may catch up after a late reply, no farther than the members that did not cross in that frame, and two steps at most;
 //   - pose: relative to its own position, no vertex of a crossing member moves farther than those of the members at the
 //     same frame of the walk that did not cross. When there is none (about 1 % of the crossings), no farther than any
 //     member that did not cross in the whole run; at most ALONE_MAX of the crossings may be judged that way;
@@ -153,7 +153,7 @@ for (const thread of threads.split(',')) {
     if (Math.abs(a - b) === 1) need(c.length >= MIN_EACH, `${thread}: ${NAMES[a]} -> ${NAMES[b]} is crossed ${MIN_EACH} times or more (${c.length})`);
   }
   for (const [f, , , , root, pose, peers] of drawn) {
-    if (root > (thread === 'worker' ? Math.max(STEP_M, r.ordinary[f][0]) : STEP_M) + EPS_M) overStep++;
+    if (root > (thread === 'worker' ? Math.min(2 * STEP_M, Math.max(STEP_M, r.ordinary[f][0])) : STEP_M) + EPS_M) overStep++;
     if (peers < 0) alone++;
     if (pose > (peers < 0 ? ordinaryPose : peers) + EPS_M) overPose++;
   }
@@ -164,7 +164,7 @@ for (const thread of threads.split(',')) {
     last.set(k, [f, b, a]);
   }
   const share = r.crossings.length ? undone / r.crossings.length : 0;
-  need(overStep === 0, `${thread}: no crossing moves a member farther than ${thread === 'worker' ? 'one step or the rest of the crowd in that frame' : 'one step'} (${overStep} of ${drawn.length})`);
+  need(overStep === 0, `${thread}: no crossing moves a member farther than ${thread === 'worker' ? 'one step, or two when the whole crowd does' : 'one step'} (${overStep} of ${drawn.length})`);
   need(overPose === 0, `${thread}: no crossing moves a vertex farther than the same frame of the walk does without one (${overPose} of ${drawn.length})`);
   need(alone <= ALONE_MAX * drawn.length, `${thread}: at most ${ALONE_MAX * 100} % of the crossings had no other member at their frame of the walk (${alone} of ${drawn.length})`);
   need(flicker <= FLICKER_MAX * r.crossings.length, `${thread}: at most ${FLICKER_MAX * 100} % of the crossings are undone within ${FLICKER_FRAMES} frames (${flicker} of ${r.crossings.length})`);

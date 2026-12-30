@@ -75,6 +75,13 @@ python3 -m ludens_wasm_rt.build_wasm \
   -I build/deps/ludens-engine -I . -I app \
   tests/crowd_tiers_native.mojo --target native -o build/crowd_tiers_native
 build/crowd_tiers_native
+# #179: the Worker's crowd as drawn: long frames and late replies move nobody too far or back
+python3 -m ludens_wasm_rt.build_wasm \
+  --lib build/deps/ludens-core --lib build/deps/wgpu-mojo --lib build/deps/miniaudio-mojo --lib build/deps/ludens-engine --lib . \
+  -I build/deps/ludens-core -I build/deps/wgpu-mojo -I build/deps/miniaudio-mojo -I build/deps/miniaudio-mojo/examples/web \
+  -I build/deps/ludens-engine -I . -I app \
+  tests/crowd_replies_native.mojo --target native -o build/crowd_replies_native
+build/crowd_replies_native
 # plan stage 3 (card 3): the town's ORCA crowd, four corners and a guard
 python3 -m ludens_wasm_rt.build_wasm \
   --lib build/deps/ludens-core --lib build/deps/wgpu-mojo --lib build/deps/miniaudio-mojo --lib build/deps/ludens-engine --lib . \

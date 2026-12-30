@@ -42,8 +42,8 @@ async function loadAssets(rt, x, app) {
   stats.assetsDone = true;
 }
 
-// W11: the crowd in a Worker. The page sends the pillar boxes once; each frame it asks the worker for the steps the world's
-// ticks owe and gets the rows back in the same reply ("step": one round trip, it was "run" then "rows" before), and feeds
+// W11: the crowd in a Worker. The page sends the pillar boxes once; after a frame it asks the worker for the
+// next steps (crowdWorkerFrame) and gets the rows back in the same reply ("step": one round trip, it was "run" then "rows" before), and feeds
 // them to the host (playground_host_crowd_feed) from one staging block in the page's wasm memory, allocated once per crowd
 // (it was an alloc, a copy and a free per reply). One request at a time.
 let crowdWorker = null;
@@ -84,8 +84,8 @@ function stopCrowdWorker() {
   x.playground_host_crowd_ext(app, 0);
   stats.crowdWorker = false;
 }
-// #146: the worker takes one step per world tick since the last request (playground_host_crowd_take_due), not one per
-// frame, and the host blends its replies by tick.
+// #146, #179: the host says how many steps to ask for: the worker runs a few ticks ahead of the world, so a long frame or a
+// late reply still finds the crowd's position at its time (app/crowd_replies.mojo).
 function crowdWorkerFrame() {
   const cw = crowdWorker;
   if (!cw || cw.busy) return;
@@ -334,7 +334,7 @@ async function boot() {
       const t0 = performance.now();
       const r = x.playground_host_frame(app, dt);
       const tq = performance.now();
-      crowdWorkerFrame(); // after the frame: the request takes this frame's ticks, the reply is in by the next draw
+      crowdWorkerFrame(); // after the frame, so that it knows the frame's ticks
       stats.reqMs += performance.now() - tq;
       stats.frameMs = performance.now() - t0;
       stats.cpuMs = (stats.cpuMs || 0) + stats.frameMs; // W11: the page's own time per frame, summed (crowd_bench.mjs)

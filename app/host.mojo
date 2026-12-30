@@ -37,6 +37,7 @@ from app.palette_table import PaletteTable
 from net_frontier import run_session, script, NP, FrontierSim
 from gameplay.netcode import SnapshotClient
 from app.crowd_probe import PROBE_HEAD, probe_rows, probe_vertices
+from app.crowd_replies import CrowdReplies
 from app.crowd_tiers import CrowdTiers
 from crowd import CrowdState, CrowdRow, positions_hash
 from town import Town, RESIDENTS, CONTACT_R
@@ -232,9 +233,7 @@ struct Host(Movable):
     var skins: Optional[Skins]  # None until the meshes and the wall texture are registered with the renderer
     var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
-    var ext_hist: List[List[CrowdRow]]  # #146: the worker's last four replies, oldest first, each the crowd at a tick
-    var ext_ticks: List[Int]  # the world tick (FrameLoop.total_ticks) of each reply in ext_hist
-    var ext_req_tick: Int  # the world tick the request in flight brings the worker's crowd to
+    var replies: CrowdReplies  # #146, #179: the worker's replies, the next request and the crowd's drawn time
     var town: Optional[Town]  # the town's residents (ORCA, corner routes) and a guard; None until asked for
     var town_motion: Optional[TownMotion]  # E1: the town's characters' clips by motion matching on their velocity
     var flag_idx: List[UInt32]  # the banner mesh's triangles (ludens-engine#73)
@@ -266,7 +265,7 @@ struct Host(Movable):
     var tiers: CrowdTiers  # which tier each crowd member is in (reference baselines A and A2)
     var crowd_culled: Int  # W11: crowd members outside the view, not skinned, counted since the page started
     var crowd_lod: Bool  # W11: the far-member LOD is on (default); playground_host_crowd_lod(app, 0) turns it off for the palette-drop check
-    var crowd_probe: Bool  # #155: keep what each member was drawn as (scripts/crowd_tier_check.mjs)
+    var crowd_probe: Int  # #155: 1 keeps what each member was drawn as (scripts/crowd_tier_check.mjs), 2 without the vertices
     var probe_verts: List[Int]
     var probe: List[Float32]
     var palette_used: Int  # matrices in the last frame's skinned palette
@@ -348,9 +347,7 @@ struct Host(Movable):
         self.wall_layers = 0
         self.ik_yaws = List[Real]()
         self.crowd_ext = False
-        self.ext_hist = List[List[CrowdRow]]()
-        self.ext_ticks = List[Int]()
-        self.ext_req_tick = 0
+        self.replies = CrowdReplies()
         self.contacts = 0
         self.reset_player = False
         self.knock_pending = False
@@ -369,7 +366,7 @@ struct Host(Movable):
         self.tiers = CrowdTiers()
         self.crowd_culled = 0
         self.crowd_lod = True
-        self.crowd_probe = False
+        self.crowd_probe = 0
         self.probe_verts = List[Int]()
         self.probe = List[Float32]()
         self.palette_used = 0
@@ -680,55 +677,14 @@ struct Host(Movable):
         var crowd_idx = List[Int]()  # the row of each base: the members the palette holds, in the frustum
         if self.crowd:
             if self.crowd_ext:
-                # #146: the worker's replies are snapshots at world ticks, and a reply comes a frame or more after its
-                # request and the page reads it on the next frame, so the latest reply is up to two ticks old when a frame
-                # is drawn (measured: 2 in every still frame of interp_check 100w); the crowd is drawn three ticks behind
-                # the world tick (time total_ticks - 3 + alpha), blended between the two replies around that time; past
-                # the latest reply it carries on at the last velocity for at most one tick, then holds
+                # #146, #179: the Worker's replies are snapshots at ticks ahead of the world; the crowd is drawn three ticks
+                # behind it, between the two replies around that time (app/crowd_replies.mojo)
                 var ti = perf_counter_ns()
-                # W11: one pass writes the drawn rows: the reply a (and b, u: a + (b - a) * u) is chosen first, then the
-                # rows are filled once (it copied the latest reply, then the chosen one, then blended in place)
-                var nh = len(self.ext_hist)
-                var a_i = nh - 1
-                var b_i = nh - 1
-                var u = Real(0.0)
-                if lerp_on and nh >= 2:
-                    var t = Float64(self.loop.total_ticks) - 3.0 + Float64(self.loop.alpha)
-                    self.drawn[DRAWN_CROWD_T] = t
-                    self.drawn[DRAWN_CROWD_LATEST] = Float64(self.ext_ticks[nh - 1])
-                    self.drawn[DRAWN_CROWD_OLDEST] = Float64(self.ext_ticks[0])
-                    for j in range(nh - 1):
-                        var a_t = Float64(self.ext_ticks[j])
-                        var b_t = Float64(self.ext_ticks[j + 1])
-                        if t >= a_t and t <= b_t and b_t > a_t and len(self.ext_hist[j]) == len(self.ext_hist[j + 1]):
-                            a_i = j
-                            b_i = j + 1
-                            u = Real((t - a_t) / (b_t - a_t))
-                            break
-                    if t < Float64(self.ext_ticks[0]):
-                        a_i = 0
-                        b_i = 0
-                        u = Real(0.0)
-                    var l_t = Float64(self.ext_ticks[nh - 1])
-                    var p_t = Float64(self.ext_ticks[nh - 2])
-                    if t > l_t and l_t > p_t and len(self.ext_hist[nh - 1]) == len(self.ext_hist[nh - 2]):
-                        # a reply late by more than the delay (2000 members: 2 of 300 frames 3 ticks late): carry the
-                        # members on at their last velocity for at most one tick past the latest reply
-                        a_i = nh - 2
-                        b_i = nh - 1
-                        u = Real((min(t, l_t + 1.0) - p_t) / (l_t - p_t))
-                if nh > 0:
-                    ref ra = self.ext_hist[a_i]
-                    ref rb = self.ext_hist[b_i]
-                    if a_i == b_i:
-                        crowd_rows = rb.copy()
-                    else:
-                        crowd_rows = List[CrowdRow](capacity=len(rb))
-                        for k in range(len(rb)):
-                            var row = rb[k]
-                            row.x = ra[k].x + (rb[k].x - ra[k].x) * u
-                            row.z = ra[k].z + (rb[k].z - ra[k].z) * u
-                            crowd_rows.append(row)
+                self.replies.advance(self.loop.total_ticks, Float64(self.loop.alpha), lerp_on)
+                self.drawn[DRAWN_CROWD_T] = self.replies.wanted
+                self.drawn[DRAWN_CROWD_LATEST] = Float64(self.replies.latest())
+                self.drawn[DRAWN_CROWD_SHOWN] = self.replies.shown
+                crowd_rows = self.replies.rows()
                 interp_ns += perf_counter_ns() - ti
             else:
                 var cs = self.crowd.take()
@@ -794,8 +750,10 @@ struct Host(Movable):
                 crowd_bases.append(base)
                 crowd_idx.append(k)
             pal = table.palette.copy()
-            if self.crowd_probe:
-                if len(self.probe_verts) == 0:
+            if self.crowd_probe != 0:
+                if self.crowd_probe == 2:
+                    self.probe_verts.clear()
+                elif len(self.probe_verts) == 0:
                     self.probe_verts = probe_vertices(c)
                 self.probe = probe_rows(c, self.probe_verts, pal, crowd_rows, crowd_idx, crowd_bases, self.tiers)
             crowd_hi = len(pal)
@@ -1146,9 +1104,9 @@ comptime DRAWN_TICKS = 8  # world ticks the frame ran
 comptime DRAWN_ADVANCE_NS = 9  # ns in FrameLoop.advance (the ticks, and with interpolation the scene kept before the last)
 comptime DRAWN_CROWD_X = 10  # #146: the sum of the crowd's drawn (blended) x, and of z; 0 without a crowd
 comptime DRAWN_CROWD_Z = 11
-comptime DRAWN_CROWD_T = 12  # #146: the worker crowd's drawn time in world ticks, and its latest and oldest reply's tick
+comptime DRAWN_CROWD_T = 12  # #146: the time the worker's crowd should be drawn at, in crowd ticks, and its latest reply's tick
 comptime DRAWN_CROWD_LATEST = 13
-comptime DRAWN_CROWD_OLDEST = 14
+comptime DRAWN_CROWD_SHOWN = 14  # #179: the time it was drawn at: slot 12 unless the replies ran out
 comptime DRAWN_POSE_CHARS = 15  # #146: the hash of the three characters' palettes (pose_hash)
 comptime DRAWN_POSE_CROWD = 16  # the sum of the crowd's palette floats, of the town's, of the two IK men's
 comptime DRAWN_POSE_TOWN = 17
@@ -1784,7 +1742,9 @@ def playground_host_interpolate(app: UInt64, on: Int32) abi("C") -> Int32:
 @export
 def playground_host_drawn(app: UInt64, which: Int32) abi("C") -> Float64:
     """#126: the last draw: 0..2 camera xyz, 3..5 the player's drawn feet xyz, 6 ns spent interpolating, 7 alpha, 8 world
-    ticks the frame ran, 9 ns in the loop's advance, 10 and 11 the sums of the crowd's drawn x and z, 12 the Worker crowd's drawn time in ticks, 13 and 14 its latest and oldest reply's tick. 0 for another index."""
+    ticks the frame ran, 9 ns in the loop's advance, 10 and 11 the sums of the crowd's drawn x and z, 12 the time the
+    Worker's crowd should be drawn at in crowd ticks, 13 its latest reply's tick, 14 the time it was drawn at (#179). 0 for
+    another index."""
     var h = _host(app)
     if which < 0 or Int(which) >= len(h[].drawn):
         return 0.0
@@ -1801,8 +1761,9 @@ def playground_host_crowd_lod(app: UInt64, on: Int32) abi("C") -> Int32:
 
 @export
 def playground_host_crowd_probe(app: UInt64, on: Int32) abi("C") -> Int32:
-    """#155: keep what each crowd member was drawn as, for a check (on=1; off by default). Returns the setting."""
-    _host(app)[].crowd_probe = on != 0
+    """#155: keep what each crowd member was drawn as, for a check: 1 with a vertex per joint, 2 the head of each row alone
+    (scripts/crowd_reply_check.mjs, which needs the frame short), 0 off, the default. Returns the setting."""
+    _host(app)[].crowd_probe = Int(on)
     return on
 
 
@@ -1818,8 +1779,8 @@ def playground_host_crowd_probe_ptr(app: UInt64) abi("C") -> UInt64:
 @export
 def playground_host_crowd_probe_stride(app: UInt64) abi("C") -> Int32:
     """#155: floats per member in the probe; 0 before the first frame."""
-    var n = len(_host(app)[].probe_verts)
-    return Int32(PROBE_HEAD + 3 * n) if n > 0 else 0
+    var h = _host(app)
+    return Int32(PROBE_HEAD + 3 * len(h[].probe_verts)) if len(h[].probe) > 0 else 0
 
 
 @export
@@ -2152,44 +2113,33 @@ def playground_host_crowd_ext(app: UInt64, on: Int32) abi("C") -> Int32:
     if not h[].crowd:
         return -1
     h[].crowd_ext = on != 0
-    h[].ext_hist.clear()  # replies of an earlier crowd or worker are not blended with the next one's
-    h[].ext_ticks.clear()
+    h[].replies.reset()
     return 0
 
 
 @export
 def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> Int32:
     """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1.
-    The host keeps the last four replies; the oldest one's list is refilled for the new reply (no allocation once four
-    are kept)."""
+    A drawn reply's list is refilled for the new one."""
     var h = _host(app)
     if n < 0:
         return -1
     var src = Pointer[Float32, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(ptr))
-    var rows = List[CrowdRow]()
-    if len(h[].ext_hist) >= 4:
-        rows = h[].ext_hist.pop(0)
-        _ = h[].ext_ticks.pop(0)
-        rows.clear()
+    var rows = h[].replies.take_list()
     rows.reserve(Int(n))
     for i in range(Int(n)):
         rows.append(CrowdRow(Real(Float64(src.unsafe_offset(4 * i)[])), Real(Float64(src.unsafe_offset(4 * i + 1)[])),
                              Int(src.unsafe_offset(4 * i + 2)[]), Int(src.unsafe_offset(4 * i + 3)[])))
-    h[].ext_hist.append(rows^)
-    h[].ext_ticks.append(h[].ext_req_tick)
+    h[].replies.feed(rows^)
     return 0
 
 
 @export
 def playground_host_crowd_take_due(app: UInt64) abi("C") -> Int32:
-    """#146: the world ticks the worker's crowd owes since the last request (at most 8), now zero; the page asks the worker
-    for that many steps, so the worker steps once per world tick (it stepped once per frame before: 2.4 times too fast at
-    144 Hz). The reply's rows are the crowd at the current world tick."""
+    """#146, #179: the steps to ask the Worker for now, 0 for none: up to LEAD ticks ahead of the world
+    (app/crowd_replies.mojo). One request at a time; the reply's rows are the crowd after these steps."""
     var h = _host(app)
-    var n = h[].crowd_due
-    h[].crowd_due = 0
-    h[].ext_req_tick = h[].loop.total_ticks
-    return Int32(n)
+    return Int32(h[].replies.request(h[].loop.total_ticks))
 
 
 @export
