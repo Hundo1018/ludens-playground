@@ -84,8 +84,8 @@ function stopCrowdWorker() {
   x.playground_host_crowd_ext(app, 0);
   stats.crowdWorker = false;
 }
-// #146: the worker takes one step per world tick since the last request (playground_host_crowd_take_due), not one per
-// frame, and the host blends its replies by tick.
+// #146, #179: the host says how many steps to ask for: the worker runs a few ticks ahead of the world, so a long frame or a
+// late reply still finds the crowd's position at its time (app/crowd_replies.mojo).
 function crowdWorkerFrame() {
   const cw = crowdWorker;
   if (!cw || cw.busy) return;

@@ -100,7 +100,7 @@ async function run(c, interp) {
     }
     if (Math.hypot(rows[i][10] - rows[i - 1][10], rows[i][11] - rows[i - 1][11]) < EPS) {
       crowdStill++;
-      if (c.worker && interp) console.log(`  still frame ${i}: drawn time ${rows[i][12].toFixed(3)}, replies at ticks ${rows[i][14]} .. ${rows[i][13]}, alpha ${rows[i][7].toFixed(3)}`);
+      if (c.worker && interp) console.log(`  still frame ${i}: wanted time ${rows[i][12].toFixed(3)}, drawn time ${rows[i][14].toFixed(3)}, latest reply at tick ${rows[i][13]}, alpha ${rows[i][7].toFixed(3)}`);
     }
   }
   const n = rows.length - 1;

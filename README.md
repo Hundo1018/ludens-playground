@@ -69,8 +69,10 @@ mesh and size and moved less than 2 m, because the Frontier culls by the camera)
 camera keeps its offset to the drawn player, so the two never part. The town steps once per world tick and the crowd
 one step per tick since its last draw (before, both stepped once a frame: 2.4 times too fast at 144 Hz). A teleport
 (fast travel, the guard's reset, R) is drawn where it lands. The worker's crowd (`?crowdworker`, #146) steps once per
-world tick and is drawn three ticks behind, blended between the two replies around that time (a reply is up to two
-ticks old when a frame is drawn); a reply later than that is carried on at the last velocity for at most one tick. The
+world tick and is drawn three ticks behind, blended between the two replies around that time. It reads nothing from the
+page, so the worker runs up to 14 ticks ahead (`app/crowd_replies.mojo`, #179) and a frame of 100 ms or a reply 8 ticks
+late still finds both; if the replies do run out, the crowd waits and then plays at up to twice the speed until it is back
+(`scripts/crowd_reply_check.mjs`). The
 skinned poses (#146) are sampled between the two 30 fps clip frames around the clock (ludens-engine `pose_palette_at`
 / `pose_palette_blend`): the two Foxes, CesiumMan, the crowd (the palette table still keys on the whole frame; the
 fraction is the same for every member), the foot-IK pair, and the town, whose shown pose is blended between the tick
@@ -90,7 +92,7 @@ only in frames that draw a member:
 | 100w | 175 / 0 | 178 / 0 | 238 / 0 | 175, 238 / 0, 0 | 225 of 260 / 0 of 263 |
 | 2,000w | 175 / 0 | 183 / 0 | 237 / 0 | 175, 238 / 0, 0 | 226 of 262 / 0 of 263 |
 
-Before the bounded carry-on, 2,000w left the crowd still in 2 of 300 frames (its reply three ticks late).
+Before the worker ran ahead (#179), a reply three ticks late left 2,000w still in 2 of 300 frames, later carried on.
 
 The page's clock has 100 µs steps (it is not cross-origin isolated), so the median is 0 and the means are counts of
 frames that crossed a step: read them as below 0.1 ms a frame, against a 6.94 ms frame at 144 Hz.
