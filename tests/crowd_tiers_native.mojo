@@ -1,5 +1,5 @@
 # Crowd tiers with hysteresis (#155, app/crowd_tiers.mojo): budgets at every crowd size, the nearest first, a slot changes
-# hands only when the other member is 10 % closer, and a camera that shakes across the boundaries does not make members
+# hands only when the other member is 20 % closer, and a camera that shakes across the boundaries does not make members
 # trade tiers. The stateless ranking (a fresh CrowdTiers each frame) runs on the same input to show the test can fail.
 from std.math import cos, sin, sqrt
 from harness.runner import Suite
@@ -81,18 +81,18 @@ def main() raises:
     d[40] = 20.0
     t.rank(d)
     s.check(t.tier[40] == .mid, "the farthest of 41 is mid")
-    d[40] = 9.2
+    d[40] = 8.2
     t.rank(d)
-    s.check(t.tier[40] == .mid and held(t.tier, .near) == 40, "a member 8 % closer than the holders does not take a near slot")
-    d[40] = 8.8
+    s.check(t.tier[40] == .mid and held(t.tier, .near) == 40, "a member 18 % closer than the holders does not take a near slot")
+    d[40] = 7.8
     t.rank(d)
-    s.check(t.tier[40] == .near and held(t.tier, .near) == 40, "a member 12 % closer does, and one holder leaves")
-    d[40] = 10.8
+    s.check(t.tier[40] == .near and held(t.tier, .near) == 40, "a member 22 % closer does, and one holder leaves")
+    d[40] = 12.2
     t.rank(d)
-    s.check(t.tier[40] == .near, "it keeps the slot at 8 % farther than the member it replaced")
-    d[40] = 11.5
+    s.check(t.tier[40] == .near, "it keeps the slot at 22 % farther than the member it replaced")
+    d[40] = 13.0
     t.rank(d)
-    s.check(t.tier[40] == .mid, "and gives it back at 15 % farther")
+    s.check(t.tier[40] == .mid, "and gives it back at 30 % farther")
 
     # ties and the last bin: all members at one distance, and all past 64 m, then a change smaller than HOLD
     var still = True

@@ -2,7 +2,7 @@
 // (app/host.mojo playground_host_crowd_hash_after) take the same steps over the same pillars, so their hashes must be equal.
 // Headless Chrome, software WebGPU. The worker is a module worker started on the page.
 // usage: node scripts/crowd_worker_check.mjs <chrome> <url> [timeout_s]
-// Checks: the worker starts and steps; its hash equals the host's for 64 members over 300 ticks; for 200 members too.
+// Checks: the worker starts and steps; its hash equals the host's for 64 members over 300 ticks; for 200, 500, 2,000 and 4,096 members too (#181: past 268 they start on other grids).
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,7 +51,7 @@ const workerCall = async (msg, transfer = false) => {
   return { ok: false, error: 'no reply' };
 };
 
-for (const n of [64, 200]) {
+for (const n of [64, 200, 500, 2000, 4096]) {
   const hostHash = await js(`window.host.x.playground_host_crowd_hash_after(window.host.app, ${n}, 300)`);
   const init = await workerCall({ op: 'init', n, boxes });
   need(init.ok, `the worker starts a crowd of ${n} (${init.error || 'ok'})`);
