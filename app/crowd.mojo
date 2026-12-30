@@ -31,11 +31,11 @@ comptime PUSH = Real(4.0)  # metres per second of push for a neighbour at distan
 comptime LANE_PULL = Real(0.8)  # how much of the way is towards the member's lane, per metre away from it
 comptime FLOOR = Real(20.0)  # the floor is -20 .. 20 m on each axis
 comptime ROUTE_R = Real(12.0)  # the loop's middle lane is this far from the centre on each axis
-comptime LANE_IN = Real(1.5)  # the innermost and outermost lane a crowd may use
+comptime LANE_IN = Real(4.0)  # the innermost and outermost lane a crowd may use; on smaller lanes members circle a point
 comptime LANE_OUT = Real(18.6)
 comptime BAND = Real(2.5)  # the loop is at least this wide to each side of the middle lane
 comptime ROOM = Real(1.6)  # floor per member (m2) that the band is widened for, while there is floor
-comptime PILLAR_REACH = Real(2.5)  # the way bends from this far off a pillar
+comptime PILLAR_REACH = Real(5.0)  # the way bends from this far off a pillar; with 2.5, 4,096 members jammed at one for 27 s
 comptime PILLAR_KEEP = Real(1.1)  # nearer than this to a pillar the way also leads off it: the navmesh ends
 # 0.6 to 0.8 m off one, in steps of its cells, and a member pressed into such a step stands still
 comptime ROUTES = 4

@@ -85,7 +85,7 @@ jams: with 2,000 members 1,355 barely moved, at 10.6 ms a tick (native).
 Now (`app/crowd.mojo`):
 
 - The corners are areas. The loop is a band of lanes round the 12 m square, 5 m wide for a small crowd and wider for a large
-  one (2,000 members use the whole floor). A member keeps to a lane and is at a corner when it crosses the diagonal there.
+  one (2,000 members use all but the middle 8 m, where the player starts). A member keeps to a lane and is at a corner when it crosses the diagonal there.
 - `LoopFlow` is one sampled direction field for all lanes. Near a pillar the lanes bend round it (the obstacle rule of curl
   noise, Bridson, Hourihan and Nordenstam 2007).
 - Members nearer than 0.7 m push each other away, found with a uniform grid (`spatial/cell_sort.mojo`). All pushes use the
@@ -94,14 +94,19 @@ Now (`app/crowd.mojo`):
 
 | members, 40 s | neighbour within 0.3 m, before (at 40 s) | after (worst second) | barely move, after (worst of the last 20 s) | ms a tick in wasm64, before | after |
 |---:|---:|---:|---:|---:|---:|
-| 64 | 13 | 0 | 0 | 0.004 | 0.012 |
-| 200 | 135 | 0 | 0 | 0.011 | 0.034 |
-| 500 | 485 | 0 | 0 | 0.028 | 0.093 |
-| 2,000 | 1,997 | 0 | 2 | 0.111 | 0.440 |
-| 4,096 | not measured | 23 | 15 | 0.229 | 1.342 |
+| 64 | 13 | 0 | 0 | 0.004 | 0.011 |
+| 200 | 135 | 0 | 0 | 0.011 | 0.035 |
+| 500 | 485 | 0 | 0 | 0.028 | 0.090 |
+| 2,000 | 1,997 | 0 | 1 | 0.111 | 0.453 |
+| 4,096 | not measured | 53 | 4 | 0.229 | 1.301 |
 
 "Barely move" is less than 0.7 m in a second (a walker makes 1.4 m). The step was timed in Node 24, 2,400 ticks, median of 3
-runs. `tests/crowd_native.mojo` checks the limits of #183 (1 % and 5 %) at 2 to 2,000 members.
+runs. `tests/crowd_native.mojo` checks the limits of #183 (1 % and 5 %) at 2 to 2,000 members (2 % at 4,096), and that nobody
+barely moves for 5 s in a row and the crowd makes 1.25 m/s on average.
+
+Limits: 0.3 m between centres is not 0.5 m, the width of two bodies. At 2,000 members the least distance is 0.34 m, so arms and
+shoulders can still touch, most often between the two pillars near (5, 13). Two pillars on the route with 2.5 m or less between them trap
+members (measured in review); the hub has no such pair.
 
 Not done: a member slowed by others still plays the walk at full speed, so its feet slide (new: before, nobody was slowed);
 and members do not turn to where they walk (so since step 7).

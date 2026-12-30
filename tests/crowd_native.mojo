@@ -40,7 +40,7 @@ def same(a: List[CrowdRow], b: List[CrowdRow]) -> Bool:
 def check_all_walk(mut s: Suite, n: Int, boxes: List[StaticBox], ticks: Int) raises:
     """#181: every member starts on the floor, outside every pillar, at a spot of its own, and walks: over the last 120 of
     `ticks` ticks nobody stands. A free walker covers 2.8 m in them; since #183 a member waits for those in front of it, so
-    a quarter of that is enough here and check_apart limits how many are slow."""
+    a quarter of that is enough past 200 members; check_apart limits how many are slow and for how long."""
     var c = CrowdState(n, boxes)
     var start = by_offset(c.positions())
     var off = 0
@@ -74,14 +74,14 @@ def check_all_walk(mut s: Suite, n: Int, boxes: List[StaticBox], ticks: Int) rai
     var least = Real(1e9)
     for w in way:
         least = min(least, w)
-        if w > Real(0.7):
+        if w > (Real(2.7) if n <= 200 else Real(0.7)):
             walking += 1
     s.check(walking == n, String(t"{n} members: {walking} walk, ticks {ticks - 120} to {ticks} (the least way {least} m of 2.8)"))
 
 
 def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = False) raises -> List[CrowdRow]:
-    """#183, over 40 s: in every second at most 1 % of the members have a neighbour within 0.3 m, in the last 20 s at most
-    5 % move less than 0.7 m in a second, everybody stays on the walkable floor and nobody goes faster than SPEED.
+    """#183, over 40 s: in every second at most 1 % of the members (2 % past 2,000) have a neighbour within 0.3 m, in the last 20 s at most
+    5 % move less than 0.7 m in a second and nobody does so for 5 s in a row, the crowd walks at 1.25 m/s or more, everybody stays on the walkable floor and nobody goes faster than SPEED.
     Returns the members after 40 s."""
     var c = CrowdState(n, boxes)
     if naive:
@@ -90,6 +90,9 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
     var still = 0
     var off = 0
     var fast = 0
+    var way = 0.0
+    var stands = List[Int](length=n, fill=0)  # seconds in a row a member barely moves
+    var longest = 0
     var last = c.positions()
     for sec in range(1, 41):
         var tick = c.positions()
@@ -99,7 +102,9 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
             for k in range(n):
                 var dx = now[k].x - tick[k].x
                 var dz = now[k].z - tick[k].z
-                fast += Int(sqrt(dx * dx + dz * dz) > SPEED * Real(1.001 / 60.0))
+                var d = sqrt(dx * dx + dz * dz)
+                way += Float64(d)
+                fast += Int(d > SPEED * Real(1.001 / 60.0))
             tick = now^
         var close_now = 0
         var still_now = 0
@@ -112,7 +117,10 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
                     break
             var mx = tick[i].x - last[i].x
             var mz = tick[i].z - last[i].z
-            still_now += Int(mx * mx + mz * mz < Real(0.49))
+            var stood = mx * mx + mz * mz < Real(0.49)
+            still_now += Int(stood)
+            stands[i] = stands[i] + 1 if stood else 0
+            longest = max(longest, stands[i])
             off += Int(not c.mesh.find_span(Vec3(tick[i].x, Real(0), tick[i].z, Real(0))))
             for b in boxes:
                 off += Int(abs(tick[i].x - b.c[0]) < b.h[0] and abs(tick[i].z - b.c[2]) < b.h[2])
@@ -120,8 +128,12 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
         if sec > 20:
             still = max(still, still_now)
         last = tick^
-    s.check(close * 100 <= n, String(t"{n} members, 40 s: at most {close} with a neighbour within 0.3 m in any second (1 % allowed)"))
+    var allowed = n // 100 if n <= 2000 else n // 50  # #183 sets 1 % up to 2,000; 4,096 have 0.35 m2 each
+    s.check(close <= allowed, String(t"{n} members, 40 s: at most {close} with a neighbour within 0.3 m in any second ({allowed} allowed)"))
     s.check(still * 20 <= n, String(t"{n} members, 40 s: at most {still} barely move in any of the last 20 s (5 % allowed)"))
+    s.check(longest < 5, String(t"{n} members, 40 s: nobody barely moves for 5 s in a row (at most {longest} s)"))
+    var speed = way / Float64(n * 40)
+    s.check(speed >= 1.25, String(t"{n} members, 40 s: {speed} m/s on average (1.25 or more; a free walker has 1.4)"))
     s.check(off == 0, String(t"{n} members, 40 s: {off} times somebody off the walkable floor or in a pillar"))
     s.check(fast == 0, String(t"{n} members, 40 s: {fast} times a step longer than a walker's"))
     return by_offset(last)
@@ -170,7 +182,7 @@ def main() raises:
     s.check(mixed.backend_name() == "naive", "the switch made naive the live backend")
 
     # #183: apart, moving and on the floor; the crowded ones on both backends, whose entities come in different orders.
-    for n in [2, 64, 200, 500, 1000]:
+    for n in [2, 64, 200, 500, 1000, 4096]:
         _ = check_apart(s, n, pillars)
     s.check(same(check_apart(s, 2000, pillars), check_apart(s, 2000, pillars, naive=True)), "2,000 members: the backends agree exactly after 40 s")
     _ = check_apart(s, 2000, List[StaticBox]())
