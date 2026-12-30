@@ -5,15 +5,17 @@ The tiers are budgets, not distances: at most NEAR_TIER members are near and at 
 things kept members trading slots at 2,000 members with the camera moving (36 % of the tier changes were undone within half a
 second), and each has its own rule:
   - two members at about the same distance: a member keeps its tier until another one is HOLD closer than it, so the
-    ranking takes a member that already has a slot as HOLD nearer than it is (10 % is the default of the Blender game
-    engine's LOD hysteresis; distances are compared in steps of 1/BINS_PER_M m);
+    ranking takes a member that already has a slot as HOLD nearer than it is (distances are compared in steps of
+    1/BINS_PER_M m). 10 % is the default of the Blender game engine's LOD hysteresis. It is 20 % here since all of 2,000
+    members are on the floor (#181): the 40 nearest are then within about 3 m, so an eye that runs 3 m and turns back undoes
+    more of its changes (11 % within half a second at 10 %, 7 % at 20 %);
   - members at the edge of the view: the ranking takes the whole crowd, in view or not, so what the view holds changes no
     tier, only the eye's position does. With the members in view alone, each one that left or came back moved another
     across a boundary. The cost: members behind the eye hold slots too, so fewer than the budget are on screen."""
 
 comptime NEAR_TIER = 40
 comptime MID_TIER = 120
-comptime HOLD = 0.1
+comptime HOLD = 0.2
 comptime BINS_PER_M = 16
 comptime HIST_BINS = 64 * BINS_PER_M  # farther than 64 m falls in the last bin
 

@@ -25,7 +25,7 @@ const STEP_MM = 1400 / 60; // app/crowd.mojo SPEED, one tick
 const EXCESS_MM = 1;
 const WALKED = 0.9;
 const TURNED = 0.05;
-const WALKERS = 0.2; // of 2,000 members 423 walk: the spawn grid leaves the floor and the others have no way to go
+const WALKERS = 0.99; // the share of the members that must walk (#181)
 const problems = [];
 let proc = null; let profile = null; let ws = null;
 const stop = () => { if (proc) proc.kill(); if (profile) { try { rmSync(profile, { recursive: true, force: true }); } catch {} } proc = null; profile = null; };

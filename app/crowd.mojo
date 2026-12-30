@@ -75,13 +75,42 @@ def floor_mesh(boxes: List[StaticBox]) raises -> NavMesh:
     return bake_navmesh(verts, tris, NavBakeConfig(0.25, 0.1, 1.8, 0.3, 0.4, 45.0, 16))
 
 
-def populate[Bk: StorageBackend](mut w: World[Bk], n: Int):
-    """Spawn n members on a grid 8 m to 18 m from the centre, phases spread by 7 frames."""
-    for k in range(n):
+def _add_spots(mut out: List[Vec3], n: Int, mesh: NavMesh, first: Float64, z0: Float64, cols: Int, rows: Int, skip_first: Bool):
+    """Add the points of a 1.2 m grid that a member can walk from, row by row, until there are n. The grid's first column is
+    `first` spacings from the middle, its first row at z0."""
+    for i in range(cols * rows):
+        if len(out) >= n:
+            return
+        if skip_first and i % cols >= 8 and i % cols < 24 and i // cols >= 6:
+            continue  # the first grid has it
+        var p = Vec3(Real(Float64(i % cols) + first) * Real(1.2), Real(0.0), Real(Float64(i // cols) * 1.2) + Real(z0), Real(0.0))
+        if mesh.find_span(p):
+            out.append(p)
+
+
+def start_spots(n: Int, mesh: NavMesh) raises -> List[Vec3]:
+    """Where n members start (#181): points on the walkable floor, all different, the same for the same n and pillars. The
+    first grid is 16 wide in the middle of the floor; a larger crowd fills the rest of the floor at 1.2 m (1,070 members on
+    the hub's floor), then the points halfway between (0.85 m, then 0.6 m apart), then a quarter of the way (0.3 m). The
+    floor keeps its 40 m: 2,000 members have 0.8 m2 each, and nothing keeps them apart once they walk."""
+    var out = List[Vec3](capacity=n)
+    _add_spots(out, n, mesh, -8.0, -12.0, 16, 27, False)
+    _add_spots(out, n, mesh, -16.0, -19.2, 33, 33, True)
+    for shift in [(0.5, 0.6), (0.5, 0.0), (0.0, 0.6)]:
+        _add_spots(out, n, mesh, -16.0 + shift[0], -19.2 + shift[1], 33, 33, False)
+    for k in range(16):
+        if k % 4 % 2 == 1 or k // 4 % 2 == 1:
+            _add_spots(out, n, mesh, -16.0 + 0.25 * Float64(k % 4), -19.2 + 0.3 * Float64(k // 4), 33, 33, False)
+    if len(out) < n:
+        raise Error("crowd: the floor has room for " + String(len(out)) + " members, not " + String(n))
+    return out^
+
+
+def populate[Bk: StorageBackend](mut w: World[Bk], spots: List[Vec3]):
+    """Spawn a member at each spot, phases spread by 7 frames."""
+    for k in range(len(spots)):
         var e = w.spawn()
-        var col = Real(Float64(k % 16) - 8.0) * Real(1.2)
-        var row = Real(Float64(k // 16) * 1.2) - Real(12.0)
-        w.set(e, CrowdPos(col, row))
+        w.set(e, CrowdPos(spots[k][0], spots[k][2]))
         w.set(e, CrowdPhase(7 * k))
         w.set(e, CrowdRoute(k % ROUTES))
 
@@ -178,9 +207,10 @@ struct CrowdState(Movable):
     def __init__(out self, n: Int, boxes: List[StaticBox]) raises:
         self.sparse = SparseWorld()
         self.naive = NaiveWorld()
-        populate(self.sparse, n)
-        populate(self.naive, n)
         self.mesh = floor_mesh(boxes)
+        var spots = start_spots(n, self.mesh)
+        populate(self.sparse, spots)
+        populate(self.naive, spots)
         _check_corners(boxes)
         self.fields = _route_fields(self.mesh)
         self.use_naive = False
