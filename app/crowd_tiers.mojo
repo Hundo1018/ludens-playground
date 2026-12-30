@@ -2,7 +2,7 @@
 are near, mid or far, with hysteresis (#155, baseline A2).
 
 The tiers are budgets, not distances: at most NEAR_TIER members are near and at most MID_TIER mid, the nearest first. Two
-things kept members trading slots at 2,000 members with the camera moving (52 % of the tier changes were undone within half a
+things kept members trading slots at 2,000 members with the camera moving (36 % of the tier changes were undone within half a
 second), and each has its own rule:
   - two members at about the same distance: a member keeps its tier until another one is HOLD closer than it, so the
     ranking takes a member that already has a slot as HOLD nearer than it is (10 % is the default of the Blender game

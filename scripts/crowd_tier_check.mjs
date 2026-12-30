@@ -10,7 +10,8 @@
 //   - position: a member that crosses moves no farther than one step (1.4 m/s for one tick); in the Worker's crowd, whose
 //     late replies move everyone more than a step, no farther than the members that did not cross in that frame;
 //   - pose: relative to its own position, no vertex of a crossing member moves farther than those of the members at the
-//     same frame of the walk that did not cross;
+//     same frame of the walk that did not cross. When there is none (about 1 % of the crossings), no farther than any
+//     member that did not cross in the whole run; at most ALONE_MAX of the crossings may be judged that way;
 //   - hysteresis, over every crossing, drawn or not: at most FLICKER_MAX are undone (the member back in the tier it left)
 //     within FLICKER_FRAMES frames and TURN_MAX within TURN_FRAMES. Not zero: the walk turns round every LEG frames at
 //     9 m/s, so a member can really come back;
@@ -27,6 +28,7 @@ const LEG = 45; // frames in each leg of the walk: forward, back, back, forward
 const STEP_M = 1.4 / 60; // app/crowd.mojo SPEED, one tick
 const EPS_M = 1e-4;
 const MIN_EACH = 20;
+const ALONE_MAX = 0.05;
 const FLICKER_FRAMES = 10;
 const FLICKER_MAX = 0.01;
 const TURN_FRAMES = 30;
@@ -109,7 +111,7 @@ const collect = (frames) => `(async () => {
       if (t !== prev[o]) crossed.push([base, [f, k, prev[o], t, root, pose]]);
       else { stepMax = Math.max(stepMax, root); poseMax = Math.max(poseMax, pose); byPose.set(base, Math.max(byPose.get(base) || 0, pose)); }
     }
-    for (const [base, c] of crossed) crossings.push([...c, byPose.has(base) ? byPose.get(base) : poseMax, true]);
+    for (const [base, c] of crossed) crossings.push([...c, byPose.has(base) ? byPose.get(base) : -1, true]);
     ordinary.push([stepMax, poseMax]);
     caps[0] = Math.max(caps[0], count[0]); caps[1] = Math.max(caps[1], count[1]);
     const used = x.playground_host_palette_used(app);
@@ -143,7 +145,7 @@ for (const thread of threads.split(',')) {
   console.log(`  members that did not cross: farthest position step ${mm(ordinaryStep)} mm, farthest vertex step ${mm(ordinaryPose)} mm`);
   const drawn = r.crossings.filter((e) => e[7]);
   console.log(`  ${r.crossings.length} crossings, ${drawn.length} of them drawn in both frames:`);
-  let overStep = 0; let overPose = 0;
+  let overStep = 0; let overPose = 0; let alone = 0;
   for (const [a, b] of [[0, 1], [1, 0], [1, 2], [2, 1], [0, 2], [2, 0]]) {
     const c = drawn.filter((e) => e[2] === a && e[3] === b);
     const pose = c.map((e) => e[5]);
@@ -152,7 +154,8 @@ for (const thread of threads.split(',')) {
   }
   for (const [f, , , , root, pose, peers] of drawn) {
     if (root > (thread === 'worker' ? Math.max(STEP_M, r.ordinary[f][0]) : STEP_M) + EPS_M) overStep++;
-    if (pose > peers + EPS_M) overPose++;
+    if (peers < 0) alone++;
+    if (pose > (peers < 0 ? ordinaryPose : peers) + EPS_M) overPose++;
   }
   const last = new Map(); let flicker = 0; let undone = 0;
   for (const [f, k, a, b] of r.crossings) {
@@ -163,6 +166,7 @@ for (const thread of threads.split(',')) {
   const share = r.crossings.length ? undone / r.crossings.length : 0;
   need(overStep === 0, `${thread}: no crossing moves a member farther than ${thread === 'worker' ? 'one step or the rest of the crowd in that frame' : 'one step'} (${overStep} of ${drawn.length})`);
   need(overPose === 0, `${thread}: no crossing moves a vertex farther than the same frame of the walk does without one (${overPose} of ${drawn.length})`);
+  need(alone <= ALONE_MAX * drawn.length, `${thread}: at most ${ALONE_MAX * 100} % of the crossings had no other member at their frame of the walk (${alone} of ${drawn.length})`);
   need(flicker <= FLICKER_MAX * r.crossings.length, `${thread}: at most ${FLICKER_MAX * 100} % of the crossings are undone within ${FLICKER_FRAMES} frames (${flicker} of ${r.crossings.length})`);
   need(share <= TURN_MAX, `${thread}: at most ${TURN_MAX * 100} % of the crossings are undone within ${TURN_FRAMES} frames (${undone} of ${r.crossings.length}, ${(share * 100).toFixed(1)} %)`);
   need(r.caps[0] <= 40 && r.caps[1] <= 120, `${thread}: at most 40 near and 120 mid (${r.caps.join(', ')})`);
