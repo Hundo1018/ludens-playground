@@ -268,9 +268,8 @@ const sw2 = await js('window.host.x.playground_host_crowd_switch(window.host.app
 need(sw1 === 1 && sw2 === 0, `crowd: the backend switch goes naive (${sw1}) then sparse-set (${sw2})`);
 need((await js('window.host.x.playground_host_crowd(window.host.app, 0)')) === 0, 'crowd: removed');
 // Step 7 palette guard (docs/design/step7-crowd.md; app/host.mojo PALETTE_MATRICES = 4096). The page starts with the town's
-// residents on (CesiumMan, 19 joints each). 200 members plus the residents need more matrices than the palette holds, so
-// the export refuses them (-4); 180 fits. With the town off, 213 members fit the palette and the town switched on after
-// them is dropped and counted. The palette is built only when the scene is drawn, so each step requests one captured frame.
+// residents on (CesiumMan, 19 joints each). Crowd members at the same frame of the walk clip share a pose, so a crowd of any
+// size fits beside them. The palette is built only when the scene is drawn, so each step requests one captured frame.
 const drawOnce = () => js(`(async () => {
   const h = window.host, x = h.x, app = h.app;
   x.playground_host_request_capture(app);
@@ -281,8 +280,8 @@ const drawOnce = () => js(`(async () => {
   return ok;
 })()`);
 // Crowd tiers (reference baseline A, after AC Unity: 40 full AIs, 120 high-res models, the rest low-res). With the LOD off
-// every member counts as visible, so 2000 members with the residents on split exactly into 40 near, 120 mid and 1840 far.
-// Far members share one pose table, so the palette stays within 4096 matrices and nothing is dropped.
+// every member counts as visible, so 2000 members with the residents on are drawn as exactly 40 near, 120 mid and 1840 far.
+// Members at the same frame of the walk clip share a pose, so the palette stays within 4096 matrices and nothing is dropped.
 const dropBase = await js('window.host.x.playground_host_palette_dropped(window.host.app)');
 await js('window.host.x.playground_host_crowd_lod(window.host.app, 0)');
 const big = await js('window.host.x.playground_host_crowd(window.host.app, 2000)');
@@ -295,7 +294,7 @@ const usedTiers = await js('window.host.x.playground_host_palette_used(window.ho
 need(usedTiers <= 4096, `crowd tiers: the palette stays within 4096 matrices with 2000 members and the residents (${usedTiers})`);
 const dropTiers = await js('window.host.x.playground_host_palette_dropped(window.host.app)');
 need(dropTiers === dropBase, `crowd tiers: no member is dropped (${dropTiers - dropBase})`);
-// With the LOD on, members outside the view are culled before the tiers
+// With the LOD on, members outside the view are not drawn (they keep their tier)
 await js('window.host.x.playground_host_crowd_lod(window.host.app, 1)');
 need(await drawOnce(), 'crowd tiers: a frame with the LOD on is drawn');
 const culled = await js('window.host.x.playground_host_crowd_culled(window.host.app)');

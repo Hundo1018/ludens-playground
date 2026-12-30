@@ -24,8 +24,8 @@ work order.
 
 | Ref | Game feature | Engine features | Check on this page |
 |---|---|---|---|
-| A | AC Unity: 40 full AIs, 120 high-res models, the rest low-res | `ecs.World` crowd, `nav.crowd` ORCA, shared pose table for the far tier | Per-tier counts exported: near at most 40, mid at most 120, far the rest. At least 2,000 members drawn on the page; frame time measured in the same session with the crowd off and on. Worker and page hashes equal. |
-| A2 | AC Unity: NPCs move between levels unseen | tier change by distance with hysteresis | A member that crosses a tier boundary keeps its position (no jump larger than one step). |
+| A | AC Unity: 40 full AIs, 120 high-res models, the rest low-res | `ecs.World` crowd, `nav.crowd` ORCA, poses shared by clip frame (`PaletteTable`) | Per-tier counts exported: near at most 40, mid at most 120, far the rest (`app/crowd_tiers.mojo`). At least 2,000 members drawn on the page; frame time measured in the same session with the crowd off and on. Worker and page hashes equal. |
+| A2 | AC Unity: NPCs move between levels unseen | tier change by distance with hysteresis | A member that crosses a tier boundary keeps its position (no jump larger than one step) and its pose (`scripts/crowd_tier_check.mjs`). |
 | B1 | Original stage 2: destructible wall and a jointed machine | `EmbedWorld.add_hinge_joint`, `add_fracture_box` | A pendulum on a hinge swings into the quarry wall; fragments go from 0 to more than 0 after the hit. |
 | B2 | Original stage 2: rope | `EmbedWorld` capsules with ball or distance joints | Rope length stays within 5 % of its rest length over 600 ticks. |
 | B3 | Original stage 2: cloth flag | `physics.cloth.MeshCloth` | The flag's free corner moves more than 0.1 m from its rest position under gravity; the pinned edge stays within 1 mm. |
@@ -44,7 +44,7 @@ use `?offscreen`.
 | Ref | PR | Status | Measured | Deviation / engine issue |
 |---|---|---|---|---|
 | A | #82 | met for counts; frame time not comparable to AC Unity | 2,000 members drawn: tiers 40 / 120 / 1,840, palette 3,886 of 4,096 matrices, none dropped. Step-7 bench (12 samples, town off): 0 members 171.5 ms, 2,000 on the main thread 1,441.8 ms, 2,000 in the worker 1,620.0 ms (about 0.64 ms per member, against about 4.5 ms before the tiers). | The engine limits were raised (ludens-engine #70); the shared pose table is the playground's (ludens-engine #71). W11's frame-time item stays NOT MET (`docs/PLAN.md`). |
-| A2 | none | not done (#155) | A tier change by distance has no hysteresis and no position check yet. | |
+| A2 | #178 | met | 2,000 members, the camera walking and turning, 720 frames at 60 Hz (`scripts/crowd_tier_check.mjs`; the page's own crowd / the Worker's). Largest vertex move in a frame at a tier change, relative to the member: 44.0 / 44.0 mm, the same as in an ordinary frame; before 648 / 650 mm at mid to far and back, because the far tier drew the walk at another phase. Position: 23.3 mm in the page's own crowd before and after (one step is 23.3 mm); in the Worker's a late reply can move the whole crowd farther (93 mm once), crossing or not. Changes undone within 10 frames: 2 of 2,198 / 6 of 2,202 (before 834 of 2,844 / 849 of 2,901); within 30 frames 5.2 / 4.8 % (before 35.8 / 35.3 %). | The three tiers draw the same mesh and the same pose, so a change shows nothing; a low-resolution far mesh does not exist and would need its own check. The tiers rank the whole crowd, not the members in view: at most 27 near and 83 mid were on screen in that run. |
 | B1 | #83, count fixed in #87 | met | A 2,000 kg bob on a 9 m hinge: the standing wall makes 0 events alone, 22 with the bob (native, counted per tick); the page: 15 events, 40 fragments. A 500 kg bob makes 0. | #87: the event count summed a list that grows within a frame; the 3,693 first reported was that bug. |
 | B2 | #84 | met | Rope length 1,015 to 1,029 permille of rest; the end swings 2,251 mm. | |
 | B3 | #84 | met | The banner's free corner moves 3,433 mm; the pinned edge 0 µm. | A cloth cell is drawn as a thin box: there is no dynamic mesh (ludens-engine #73). |
@@ -56,7 +56,7 @@ use `?offscreen`.
 | E2 | #90 (`167b906`) | merged | The slow walk on a 20 degree ramp: worst ankle error 0.13 to 0.14 mm with IK, 91.7 to 93 mm without (native and page). | `foot_plant` and `two_bone` give positions; turning them into joint rotations is the playground's (ludens-engine #76). |
 
 Not met against the games themselves: AC Unity's thousands of NPCs at playable frame rates (A's frame time on SwiftShader is
-over a second at 2,000 members), and A2.
+over a second at 2,000 members).
 
 ## V: visual quality (2026-11-16)
 
