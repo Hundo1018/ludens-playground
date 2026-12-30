@@ -231,7 +231,7 @@ struct Host(Movable):
     var no_tex: Bool  # debug (?notex): the ground and Fox textures are not uploaded, so the same frame shows the untextured look
     var clock: Float64  # seconds of animation, advanced per frame
     var skins: Optional[Skins]  # None until the meshes and the wall texture are registered with the renderer
-    var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
+    var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field and separation), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
     var replies: CrowdReplies  # #146, #179: the worker's replies, the next request and the crowd's drawn time
     var town: Optional[Town]  # the town's residents (ORCA, corner routes) and a guard; None until asked for
@@ -873,7 +873,7 @@ struct Host(Movable):
         self.prot.append(Float64(player[0]))
         self.prot.append(Float64(player[2]))
         self.prot.append(Float64(atan2(vel[0], vel[2])) if speed >= 0.2 else prot_heading)
-        # the crowd: each member at its position on the floor (the flow field's), feet on the ground
+        # the crowd: each member at its position on the floor, feet on the ground
         for k in range(len(crowd_bases)):  # the members that fit the palette and the view (the rest were dropped above)
             var r = crowd_rows[crowd_idx[k]]
             var pos = Vec3(Real(r.x), Real(0.0), Real(r.z), Real(0.0))
@@ -1575,7 +1575,7 @@ def playground_host_client_hash(handle: UInt64) abi("C") -> Int32:
 
 @export
 def playground_host_crowd(app: UInt64, n: Int32) abi("C") -> Int32:
-    """Step 7: a crowd of n members (0 removes it): ecs entities in both backends, moved by the flow field, drawn as
+    """Step 7: a crowd of n members (0 removes it): ecs entities in both backends, moved by app/crowd.mojo, drawn as
     skinned CesiumMan. Returns n; -1 if n is out of range; -2 if the crowd could not be built (printed); -4 if the
     characters on the page and the crowd would need more than PALETTE_MATRICES matrices (the town's residents count, once
     the assets are up). A member that does not fit when the town is switched on after the crowd is dropped and counted

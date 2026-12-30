@@ -8,7 +8,8 @@ between backends. Count from a measured budget, not a promise.").
 - Entities: `app/crowd.mojo`. Members are ecs entities (`CrowdPos`, `CrowdPhase`) in a `SparseSetBackend` world and a
   `NaiveBackend` world. The live one is stepped and drawn; the HUD switch rebuilds the other from it.
 - Movement: the engine's `FlowField` (ludens-core `nav/path.mojo`) over a navmesh baked from the arena's floor (the arena's
-  bake settings), goal at the centre; members stop within 0.6 m. One `FlowField.build` per crowd.
+  bake settings), goal at the centre; members stop within 0.6 m. One `FlowField.build` per crowd. (Since W4 a loop of four corners; since
+  #183 lanes and separation, below.)
 - Instanced skinned draws: one CesiumMan instance per member, each at its own clip phase; one palette per member in the
   palette buffer (`skin_draw.mojo`).
 - HUD (page): a crowd button adds 64 members or removes them (off by default); a backend button flips the live backend.
@@ -74,3 +75,33 @@ and an RTX 3060 laptop (on the 60 Hz display and on the 144 Hz panel). So the ru
 changes. In this container (SwiftShader, `NO_BENCH=1`, count 0, 30 samples) the median gap between frames went from
 16.60 ms (Chrome's clock) to 6.10 ms (begin frames). `GPU_FLAGS` replaces the software adapter flags on a GPU device. The
 script prints an `ADAPTER` line, so a run on a software adapter is visible.
+
+## Members keep apart (2026-12-30, #183)
+
+Before: one `FlowField` per route corner, and a member took the next corner within 0.6 m of a point. After a round everybody
+was on one line and walked through the others. ludens-core's ORCA (`nav.crowd`) on the same four points keeps them apart but
+jams: with 2,000 members 1,355 barely moved, at 10.6 ms a tick (native).
+
+Now (`app/crowd.mojo`):
+
+- The corners are areas. The loop is a band of lanes round the 12 m square, 5 m wide for a small crowd and wider for a large
+  one (2,000 members use the whole floor). A member keeps to a lane and is at a corner when it crosses the diagonal there.
+- `LoopFlow` is one sampled direction field for all lanes. Near a pillar the lanes bend round it (the obstacle rule of curl
+  noise, Bridson, Hourihan and Nordenstam 2007).
+- Members nearer than 0.7 m push each other away, found with a uniform grid (`spatial/cell_sort.mojo`). All pushes use the
+  positions before the tick, so the order of the entities, and with it the backend, changes nothing.
+- Walking speed stays the limit: the sum of way and push is cut to 1.4 m/s.
+
+| members, 40 s | neighbour within 0.3 m, before (at 40 s) | after (worst second) | barely move, after (worst of the last 20 s) | ms a tick in wasm64, before | after |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 13 | 0 | 0 | 0.004 | 0.012 |
+| 200 | 135 | 0 | 0 | 0.011 | 0.034 |
+| 500 | 485 | 0 | 0 | 0.028 | 0.093 |
+| 2,000 | 1,997 | 0 | 2 | 0.111 | 0.440 |
+| 4,096 | not measured | 23 | 15 | 0.229 | 1.342 |
+
+"Barely move" is less than 0.7 m in a second (a walker makes 1.4 m). The step was timed in Node 24, 2,400 ticks, median of 3
+runs. `tests/crowd_native.mojo` checks the limits of #183 (1 % and 5 %) at 2 to 2,000 members.
+
+Not done: a member slowed by others still plays the walk at full speed, so its feet slide (new: before, nobody was slowed);
+and members do not turn to where they walk (so since step 7).
