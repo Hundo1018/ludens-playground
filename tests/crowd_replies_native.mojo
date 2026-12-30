@@ -3,7 +3,7 @@
 # passed (long frames), or than twice that when a reply is late, and never back.
 from harness.runner import Suite
 from app.crowd import CrowdRow
-from app.crowd_replies import CrowdReplies, DELAY, LEAD, START
+from app.crowd_replies import CrowdReplies, ASK_MAX, BEHIND_MAX, DELAY, LEAD
 from geometry.vec import Real
 
 
@@ -18,7 +18,9 @@ struct Rig(Movable):
     var x: Float64  # the last drawn x; -1 before the first
     var behind: Float64  # wanted minus drawn time in the last frame
     var step: Float64  # the last frame's move
-    var start: Int  # the crowd tick of the Worker's crowd before its first step
+    var still: Int  # frames in a row the crowd has stood
+    var still_most: Int
+    var start: Int  # the world tick of the first request, where the Worker's crowd starts
 
     def __init__(out self, start: Int):
         self.r = CrowdReplies()
@@ -29,6 +31,8 @@ struct Rig(Movable):
         self.x = -1.0
         self.behind = 0.0
         self.step = 0.0
+        self.still = 0
+        self.still_most = 0
         self.start = start
 
     def frame(mut self, dt: Float64, late: Float64):
@@ -49,11 +53,13 @@ struct Rig(Movable):
             var x = Float64(rows[2].x)
             if self.x >= 0.0:
                 self.step = x - self.x
+                self.still = self.still + 1 if self.step < 0.01 else 0
+                self.still_most = max(self.still_most, self.still)
             self.x = x
-            self.behind = self.r.wanted - x
+            self.behind = Float64(tick - DELAY) + (self.time - Float64(tick)) - x  # against the world, not the crowd's clock
         if not self.out:
             if self.worker == 0:
-                self.start = tick + START
+                self.start = tick
             var n = self.r.request(tick)
             if n > 0:
                 self.worker += n
@@ -105,8 +111,19 @@ def main() raises:
                 off = max(off, abs(h.behind))
         s.check(most < 2.01 and back >= 0.0 and off < 0.01, String(t"replies {late} ticks late: step {most}, behind {off}"))
 
+    # both at once: frames of 6 ticks and every reply 8 ticks late
+    var both = Rig(9)
+    worst = 0.0
+    var off_both = 0.0
+    for f in range(300):
+        both.frame(6.0, 8.0)
+        worst = max(worst, both.step - 6.0)
+        if f > 20:
+            off_both = max(off_both, abs(both.behind))
+    s.check(worst < 0.01 and off_both < 0.01, String(t"6-tick frames, replies 8 ticks late: excess {worst}, behind {off_both}"))
+
     # one reply so late that the replies run out: the crowd waits, then comes back at no more than two steps a frame
-    for late in [20.0, 30.0, 45.0]:
+    for late in [25.0, 30.0, 45.0]:
         var h = Rig(5)
         for _ in range(100):
             h.frame(1.0, 0.0)
@@ -140,6 +157,8 @@ def main() raises:
         back = min(back, slow.step)
     s.check(slow.x > 800.0, String(t"a Worker at half speed still walks: {slow.x} of 2000"))
     s.check(most < 2.01 and back >= 0.0, String(t"a Worker at half speed: step {most}, back {back}"))
+    s.check(slow.still_most <= 2 * ASK_MAX, String(t"a Worker at half speed: at most {slow.still_most} still frames in a row"))
+    s.check(slow.r.slip > 0 and slow.r.wanted - slow.x < Float64(BEHIND_MAX + LEAD), String(t"a Worker at half speed: {slow.r.slip} ticks dropped"))
 
     # drawn no later than before (three ticks behind the world), and nothing before the first reply or after a reset
     var h = Rig(0)

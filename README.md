@@ -70,8 +70,8 @@ camera keeps its offset to the drawn player, so the two never part. The town ste
 one step per tick since its last draw (before, both stepped once a frame: 2.4 times too fast at 144 Hz). A teleport
 (fast travel, the guard's reset, R) is drawn where it lands. The worker's crowd (`?crowdworker`, #146) steps once per
 world tick and is drawn three ticks behind, blended between the two replies around that time. It reads nothing from the
-page, so the worker runs up to 14 ticks ahead (`app/crowd_replies.mojo`, #179) and a frame of 100 ms or a reply 8 ticks
-late still finds both; if the replies do run out, the crowd waits and then plays at up to twice the speed until it is back
+page, so the worker runs up to 20 ticks ahead (`app/crowd_replies.mojo`, #179) and frames of 100 ms with replies 8
+ticks late still finds both; if the replies do run out, the crowd waits and then plays at up to twice the speed until it is back
 (`scripts/crowd_reply_check.mjs`). The
 skinned poses (#146) are sampled between the two 30 fps clip frames around the clock (ludens-engine `pose_palette_at`
 / `pose_palette_blend`): the two Foxes, CesiumMan, the crowd (the palette table still keys on the whole frame; the

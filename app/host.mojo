@@ -1742,7 +1742,9 @@ def playground_host_interpolate(app: UInt64, on: Int32) abi("C") -> Int32:
 @export
 def playground_host_drawn(app: UInt64, which: Int32) abi("C") -> Float64:
     """#126: the last draw: 0..2 camera xyz, 3..5 the player's drawn feet xyz, 6 ns spent interpolating, 7 alpha, 8 world
-    ticks the frame ran, 9 ns in the loop's advance, 10 and 11 the sums of the crowd's drawn x and z, 12 the Worker crowd's drawn time in ticks, 13 and 14 its latest and oldest reply's tick. 0 for another index."""
+    ticks the frame ran, 9 ns in the loop's advance, 10 and 11 the sums of the crowd's drawn x and z, 12 the time the
+    Worker's crowd should be drawn at in crowd ticks, 13 its latest reply's tick, 14 the time it was drawn at (#179). 0 for
+    another index."""
     var h = _host(app)
     if which < 0 or Int(which) >= len(h[].drawn):
         return 0.0
