@@ -1,0 +1,11 @@
+[
+  {"name": "SocialForce", "title": "SocialForce（core）", "method": "force", "settings": {"tau": 0.2, "a": 4, "b": 0.1, "reach": 0.9, "neighbours": 8}},
+  {"name": "SocialForce, a 3", "method": "force", "settings": {"tau": 0.2, "a": 3, "b": 0.1, "reach": 0.9, "neighbours": 8}},
+  {"name": "SocialForce, best of the search", "method": "force", "settings": {"a": 2.15, "b": 0.106, "neighbours": 13, "reach": 1.78, "tau": 0.232}},
+  {"name": "push, as in the first version", "title": "原本的推力", "method": "push", "settings": {"push": 4, "reach": 0.7}},
+  {"name": "push, best of the search", "title": "推力（調過）", "method": "push", "settings": {"push": 8.88, "reach": 0.573}},
+  {"name": "ORCA", "title": "ORCA（core）", "method": "orca", "settings": {"body": 0.2, "horizon": 0.607, "neighbours": 8, "reach": 2.74}},
+  {"name": "power law", "title": "PowerLaw", "method": "powerlaw", "settings": {"body": 0.218, "k": 0.483, "most": 18.5, "neighbours": 8, "reach": 2.59, "t0": 2.95, "tau": 0.21}},
+  {"name": "heuristic", "title": "Heuristic", "method": "heuristic", "settings": {"body": 0.281, "contact": 64.5, "each_side": 8, "half_angle": 77.4, "neighbours": 7, "reach": 2.52, "see": 7.28, "tau": 0.152}},
+  {"name": "sampled RVO", "title": "SampledRvo（core）", "method": "rvo", "settings": {"body": 0.2, "dirs": 13, "horizon": 0.568, "neighbours": 7, "reach": 1.64, "rings": 1, "weight": 0.618}}
+]
