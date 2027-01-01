@@ -2,10 +2,10 @@
 # in lanes and keeping apart (#183). Checks:
 # members loop (every member arrives at corners, none gathers at the centre, all stay on the floor); the sparse-set and
 # naive backends agree exactly; a switch in the middle of a run does not change the result.
-from std.math import sqrt
+from std.math import cos, pi, sqrt
 from harness.runner import Suite
 from geometry.vec import Real, Vec3
-from app.crowd import CrowdState, CrowdRow, SPEED
+from app.crowd import CrowdRow, SPEED, TURN, new_crowd
 from frontier.world import Frontier, StaticBox
 
 
@@ -16,12 +16,12 @@ def mean_distance(rows: List[CrowdRow]) -> Real:
     return s / Real(len(rows))
 
 
-def by_offset(rows: List[CrowdRow]) -> List[CrowdRow]:
-    """Sorted by offset (offsets are unique), so two backends' rows compare index by index."""
+def by_member(rows: List[CrowdRow]) -> List[CrowdRow]:
+    """Sorted by member number, so two backends' rows compare index by index."""
     var out = rows.copy()
     for i in range(len(out)):
         for j in range(i + 1, len(out)):
-            if out[j].offset < out[i].offset:
+            if out[j].member < out[i].member:
                 var t = out[i]
                 out[i] = out[j]
                 out[j] = t
@@ -32,17 +32,17 @@ def same(a: List[CrowdRow], b: List[CrowdRow]) -> Bool:
     if len(a) != len(b):
         return False
     for i in range(len(a)):
-        if a[i].offset != b[i].offset or a[i].x != b[i].x or a[i].z != b[i].z:
+        if a[i].member != b[i].member or a[i].x != b[i].x or a[i].z != b[i].z or any(a[i].heading.ne(b[i].heading)):
             return False
     return True
 
 
 def check_all_walk(mut s: Suite, n: Int, boxes: List[StaticBox], ticks: Int) raises:
     """#181: every member starts on the floor, outside every pillar, at a spot of its own, and walks: over the last 120 of
-    `ticks` ticks nobody stands. A free walker covers 2.8 m in them; since #183 a member waits for those in front of it, so
-    a quarter of that is enough past 200 members; check_apart limits how many are slow and for how long."""
-    var c = CrowdState(n, boxes)
-    var start = by_offset(c.positions())
+    `ticks` ticks nobody stands. A free walker covers 2.8 m in them. Since #183 a member gives way to others: up to 200
+    members everybody still makes nine tenths of that, in a larger crowd a quarter; check_apart limits how many are slow and for how long."""
+    var c = new_crowd(n, boxes)
+    var start = by_member(c.positions())
     var off = 0
     var shared = 0
     var spots = Dict[Int, Int]()
@@ -74,22 +74,26 @@ def check_all_walk(mut s: Suite, n: Int, boxes: List[StaticBox], ticks: Int) rai
     var least = Real(1e9)
     for w in way:
         least = min(least, w)
-        if w > (Real(2.7) if n <= 200 else Real(0.7)):
+        if w > (Real(2.5) if n <= 200 else Real(0.7)):
             walking += 1
     s.check(walking == n, String(t"{n} members: {walking} walk, ticks {ticks - 120} to {ticks} (the least way {least} m of 2.8)"))
 
 
 def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = False) raises -> List[CrowdRow]:
     """#183, over 40 s: in every second at most 1 % of the members (2 % past 2,000) have a neighbour within 0.3 m, in the last 20 s at most
-    5 % move less than 0.7 m in a second and nobody does so for 5 s in a row, the crowd walks at 1.25 m/s or more, everybody stays on the walkable floor and nobody goes faster than SPEED.
-    Returns the members after 40 s."""
-    var c = CrowdState(n, boxes)
+    5 % move less than 0.7 m in a second and nobody does so for 5 s in a row, the crowd walks at 1.25 m/s or more, everybody
+    stays on the walkable floor and nobody goes faster than SPEED. Every tick, everybody walks the way they face and turns no
+    faster than TURN. Returns the members after 40 s."""
+    var c = new_crowd(n, boxes)
     if naive:
         c.switch()
     var close = 0
     var still = 0
     var off = 0
     var fast = 0
+    var aside = 0
+    var spun = 0
+    var turn = cos(TURN * Real(1.001 * pi / 180.0 / 60.0))
     var way = 0.0
     var stands = List[Int](length=n, fill=0)  # seconds in a row a member barely moves
     var longest = 0
@@ -105,6 +109,10 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
                 var d = sqrt(dx * dx + dz * dz)
                 way += Float64(d)
                 fast += Int(d > SPEED * Real(1.001 / 60.0))
+                # pushed along a wall a member goes where the floor lets it; the rounding of a place is a few micrometres
+                var h = now[k].heading
+                aside += Int(d > Real(0.2 / 60.0) and dx * h[0] + dz * h[1] < d * Real(0.999))
+                spun += Int(h[0] * tick[k].heading[0] + h[1] * tick[k].heading[1] < turn)
             tick = now^
         var close_now = 0
         var still_now = 0
@@ -135,8 +143,10 @@ def check_apart(mut s: Suite, n: Int, boxes: List[StaticBox], naive: Bool = Fals
     var speed = way / Float64(n * 40)
     s.check(speed >= 1.25, String(t"{n} members, 40 s: {speed} m/s on average (1.25 or more; a free walker has 1.4)"))
     s.check(off == 0, String(t"{n} members, 40 s: {off} times somebody off the walkable floor or in a pillar"))
+    s.check(aside * 1000 <= n * 2400, String(t"{n} members, 40 s: {aside} steps of {n * 2400} not along the heading (0.1 % allowed, at the pillars)"))
+    s.check(spun == 0, String(t"{n} members, 40 s: {spun} turns faster than {TURN} degrees a second"))
     s.check(fast == 0, String(t"{n} members, 40 s: {fast} times a step longer than a walker's"))
-    return by_offset(last)
+    return by_member(last)
 
 
 def main() raises:
@@ -145,7 +155,7 @@ def main() raises:
 
     var f = Frontier()
     var pillars = f.static_boxes(-20.0, -20.0, 20.0, 20.0, 1.0)
-    var sparse = CrowdState(64, pillars)
+    var sparse = new_crowd(64, pillars)
     for _ in range(2400):
         sparse.step(dt)
     var d1 = mean_distance(sparse.positions())
@@ -165,20 +175,20 @@ def main() raises:
     s.check(len(sparse.positions()) == 64, "all 64 members are entities after the walk")
 
     # Parity: the naive backend, from the same start, ends in the same state.
-    var naive = CrowdState(64, pillars)
+    var naive = new_crowd(64, pillars)
     naive.switch()
     for _ in range(2400):
         naive.step(dt)
-    s.check(same(by_offset(sparse.positions()), by_offset(naive.positions())), "sparse-set and naive backends agree exactly after 2400 ticks")
+    s.check(same(by_member(sparse.positions()), by_member(naive.positions())), "sparse-set and naive backends agree exactly after 2400 ticks")
 
     # A switch mid-run: 150 ticks on one backend, switch, 150 more; the same as 300 ticks on one backend.
-    var mixed = CrowdState(64, pillars)
+    var mixed = new_crowd(64, pillars)
     for _ in range(1200):
         mixed.step(dt)
     mixed.switch()
     for _ in range(1200):
         mixed.step(dt)
-    s.check(same(by_offset(sparse.positions()), by_offset(mixed.positions())), "a backend switch at tick 1200 leaves the crowd where it was")
+    s.check(same(by_member(sparse.positions()), by_member(mixed.positions())), "a backend switch at tick 1200 leaves the crowd where it was")
     s.check(mixed.backend_name() == "naive", "the switch made naive the live backend")
 
     # #183: apart, moving and on the floor; the crowded ones on both backends, whose entities come in different orders.
@@ -193,16 +203,20 @@ def main() raises:
         check_all_walk(s, n, pillars, 120)
     check_all_walk(s, 2000, pillars, 2400)
     check_all_walk(s, 2000, List[StaticBox](), 120)
+    # a pillar 1.9 m wide round a start spot: the navmesh has floor in it
+    var wide = List[StaticBox]()
+    wide.append(StaticBox(Vec3(6.0, 1.5, 3.6, 0.0), Vec3(0.95, 1.5, 0.95, 0.0)))
+    check_all_walk(s, 500, wide, 120)
     # The members before the first pillar stay where the recorded runs of up to 200 had them.
     var moved = 0
-    for r in CrowdState(268, pillars).positions():
-        var k = r.offset // 7
+    for r in new_crowd(268, pillars).positions():
+        var k = r.member
         if r.x != Real(Float64(k % 16) - 8.0) * Real(1.2) or r.z != Real(Float64(k // 16) * 1.2) - Real(12.0):
             moved += 1
     s.check(moved == 0, String(t"members 0 to 267 start on the 16 wide grid ({moved} do not)"))
     var refused = False
     try:
-        _ = CrowdState(100000, pillars)
+        _ = new_crowd(100000, pillars)
     except e:
         refused = "has room for" in String(e)
     s.check(refused, "a crowd the floor has no room for is refused, not stacked")

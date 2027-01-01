@@ -7,27 +7,32 @@ Members loop round four street corners (plan W4, the user's choice of a loop). A
 a member is at corner i once it crosses the diagonal there, wherever that is on its own lane. With points, everybody had
 to come within 0.6 m of the same four and walked through each other.
 
-One tick (`step_members`):
+One tick (`step_members`), everything read from the state before it:
 1. `LoopFlow` gives the way round the loop at the member's place, bent round the pillars, and pulls it to its lane;
-2. neighbours closer than SEPARATE push it away (a uniform grid, all from the positions before the tick);
-3. the sum is cut to SPEED, so no member moves farther than a walker does, and the move slides along the navmesh's edge.
+2. ludens-core's avoidance (`nav.crowd`, SocialForce for the page) turns that and the neighbours' places and velocities into
+   the velocity the member wants. It starts from the member's last velocity, so a push does not turn anybody at once;
+3. the member turns towards it, by TURN at most, and walks forwards only, as fast as the wanted velocity goes that way;
+4. the move slides along the navmesh's edge.
 """
 from ecs.component import ComponentType
 from ecs.naive_backend import NaiveBackend
 from ecs.storage import StorageBackend
 from ecs.sparse_backend import SparseSetBackend
 from ecs.world import World
-from std.math import sqrt
-from geometry.vec import Real, Vec3
+from std.math import pi, sqrt
+from geometry.trig import cos, sin
+from geometry.vec import Real, Vec2, Vec3
 from spatial.cell_sort import CellSort
+from nav.crowd import Avoidance, Avoider, CrowdParams, SocialForce
 from nav.heightfield import NavBakeConfig
 from nav.navmesh import NavMesh, bake_navmesh
 from nav.nav_input import nav_tri, nav_box
 from frontier.world import StaticBox
+from app.heading import between, turned
 
 comptime SPEED = Real(1.4)  # metres per second
-comptime SEPARATE = Real(0.7)  # metres between two members below which they push each other
-comptime PUSH = Real(4.0)  # metres per second of push for a neighbour at distance 0, falling to 0 at SEPARATE
+comptime TURN = Real(180.0)  # degrees a second a member turns at most: the peak of healthy adults turning round while walking
+# (181.6 +- 30.0, Sensors 22 (2022) 9322, doi 10.3390/s22239322)
 comptime LANE_PULL = Real(0.8)  # how much of the way is towards the member's lane, per metre away from it
 comptime FLOOR = Real(20.0)  # the floor is -20 .. 20 m on each axis
 comptime ROUTE_R = Real(12.0)  # the loop's middle lane is this far from the centre on each axis
@@ -39,7 +44,6 @@ comptime PILLAR_REACH = Real(5.0)  # the way bends from this far off a pillar; w
 comptime PILLAR_KEEP = Real(1.1)  # nearer than this to a pillar the way also leads off it: the navmesh ends
 # 0.6 to 0.8 m off one, in steps of its cells, and a member pressed into such a step stands still
 comptime ROUTES = 4
-comptime PHASE_STEP = 7  # clip frames between one member's phase and the next's
 
 
 def loop_radius(x: Real, z: Real) -> Real:
@@ -67,13 +71,17 @@ struct CrowdPos(ComponentType):
 
 
 @fieldwise_init
-struct CrowdPhase(ComponentType):
-    comptime ID: Int = 41
-    var offset: Int  # the member's clip frame is (the clock's frame + offset) mod the clip's length
+struct CrowdWalk(ComponentType):
+    """How the member moves: its velocity over the last tick and the way it faces."""
+    comptime ID: Int = 43
+    var vel: Vec2
+    var heading: Vec2
 
-    def member(self) -> Int:
-        """The member's number: offsets are PHASE_STEP apart."""
-        return self.offset // PHASE_STEP
+
+@fieldwise_init
+struct CrowdMember(ComponentType):
+    comptime ID: Int = 41
+    var number: Int  # 0 to n - 1, in the order the members start
 
 
 @fieldwise_init
@@ -82,16 +90,17 @@ struct CrowdRoute(ComponentType):
     var goal: Int  # the corner the member walks to now, 0 to ROUTES - 1; it advances on arrival
 
 
-comptime SparseWorld = World[SparseSetBackend[CrowdPos, CrowdPhase, CrowdRoute]]
-comptime NaiveWorld = World[NaiveBackend[CrowdPos, CrowdPhase, CrowdRoute]]
+comptime SparseWorld = World[SparseSetBackend[CrowdPos, CrowdWalk, CrowdMember, CrowdRoute]]
+comptime NaiveWorld = World[NaiveBackend[CrowdPos, CrowdWalk, CrowdMember, CrowdRoute]]
 
 
 @fieldwise_init
 struct CrowdRow(Copyable, ImplicitlyCopyable, Movable):
+    """A member as others see it: where it is and which way it faces."""
     var x: Real
     var z: Real
-    var offset: Int
-    var goal: Int
+    var heading: Vec2
+    var member: Int
 
 
 def floor_mesh(boxes: List[StaticBox]) raises -> NavMesh:
@@ -105,7 +114,7 @@ def floor_mesh(boxes: List[StaticBox]) raises -> NavMesh:
     return bake_navmesh(verts, tris, NavBakeConfig(0.25, 0.1, 1.8, 0.3, 0.4, 45.0, 16))
 
 
-def _add_spots(mut out: List[Vec3], n: Int, mesh: NavMesh, first: Float64, z0: Float64, cols: Int, rows: Int, skip_first: Bool):
+def _add_spots(mut out: List[Vec3], n: Int, mesh: NavMesh, boxes: List[StaticBox], first: Float64, z0: Float64, cols: Int, rows: Int, skip_first: Bool):
     """Add the points of a 1.2 m grid that a member can walk from, row by row, until there are n. The grid's first column is
     `first` spacings from the middle, its first row at z0."""
     for i in range(cols * rows):
@@ -114,23 +123,26 @@ def _add_spots(mut out: List[Vec3], n: Int, mesh: NavMesh, first: Float64, z0: F
         if skip_first and i % cols >= 8 and i % cols < 24 and i // cols >= 6:
             continue  # the first grid has it
         var p = Vec3(Real(Float64(i % cols) + first) * Real(1.2), Real(0.0), Real(Float64(i // cols) * 1.2) + Real(z0), Real(0.0))
-        if mesh.find_span(p):
+        var inside = False  # a box is hollow to the navmesh: a wide one has floor in it that nobody can leave
+        for b in boxes:
+            inside = inside or (abs(p[0] - b.c[0]) < b.h[0] and abs(p[2] - b.c[2]) < b.h[2])
+        if not inside and mesh.find_span(p):
             out.append(p)
 
 
-def start_spots(n: Int, mesh: NavMesh) raises -> List[Vec3]:
+def start_spots(n: Int, mesh: NavMesh, boxes: List[StaticBox]) raises -> List[Vec3]:
     """Where n members start (#181): points on the walkable floor, all different, the same for the same n and pillars. The
     first grid is 16 wide in the middle of the floor; a larger crowd fills the rest of the floor at 1.2 m (1,070 members on
     the hub's floor), then the points halfway between (0.85 m, then 0.6 m apart), then a quarter of the way (0.3 m). The
     floor keeps its 40 m: 2,000 members have 0.8 m2 each."""
     var out = List[Vec3](capacity=n)
-    _add_spots(out, n, mesh, -8.0, -12.0, 16, 27, False)
-    _add_spots(out, n, mesh, -16.0, -19.2, 33, 33, True)
+    _add_spots(out, n, mesh, boxes, -8.0, -12.0, 16, 27, False)
+    _add_spots(out, n, mesh, boxes, -16.0, -19.2, 33, 33, True)
     for shift in [(0.5, 0.6), (0.5, 0.0), (0.0, 0.6)]:
-        _add_spots(out, n, mesh, -16.0 + shift[0], -19.2 + shift[1], 33, 33, False)
+        _add_spots(out, n, mesh, boxes, -16.0 + shift[0], -19.2 + shift[1], 33, 33, False)
     for k in range(16):
         if k % 4 % 2 == 1 or k // 4 % 2 == 1:
-            _add_spots(out, n, mesh, -16.0 + 0.25 * Float64(k % 4), -19.2 + 0.3 * Float64(k // 4), 33, 33, False)
+            _add_spots(out, n, mesh, boxes, -16.0 + 0.25 * Float64(k % 4), -19.2 + 0.3 * Float64(k // 4), 33, 33, False)
     if len(out) < n:
         raise Error("crowd: the floor has room for " + String(len(out)) + " members, not " + String(n))
     return out^
@@ -155,12 +167,14 @@ def lanes(spots: List[Vec3]) -> List[Real]:
     return out^
 
 
-def populate[Bk: StorageBackend](mut w: World[Bk], spots: List[Vec3]):
-    """Spawn a member at each spot, phases spread by 7 frames."""
+def populate[Bk: StorageBackend](mut w: World[Bk], spots: List[Vec3], lane: List[Real], flow: LoopFlow):
+    """Spawn a member at each spot, walking already."""
     for k in range(len(spots)):
+        var way = flow.way(spots[k][0], spots[k][2], lane[k])
         var e = w.spawn()
         w.set(e, CrowdPos(spots[k][0], spots[k][2]))
-        w.set(e, CrowdPhase(PHASE_STEP * k))
+        w.set(e, CrowdWalk(Vec2(way[0], way[1]) * SPEED, Vec2(way[0], way[1])))
+        w.set(e, CrowdMember(k))
         w.set(e, CrowdRoute(corner_ahead(spots[k][0], spots[k][2])))
 
 
@@ -268,84 +282,61 @@ struct LoopFlow(Movable):
         return near * (Real(1) - v) + far * v
 
 
-struct Neighbours(Movable):
-    """A uniform grid over the floor, cells of SEPARATE: the members near a place."""
+struct Steering[A: Avoidance](Movable):
+    """What a tick reads and writes besides the entities, by member number, so the order in which a backend lists its
+    entities changes nothing."""
 
-    comptime SIDE = 58  # cells of 0.7 m over -20 .. 20 m, and one to spare
-    var cells: CellSort
-    var cid: List[Int]
-    var x: List[Real]  # by member number, so the order in which a backend lists its entities changes nothing
-    var z: List[Real]
+    var avoider: Avoider[Self.A]
+    var lane: List[Real]
+    var pos: List[Vec2]
+    var vel: List[Vec2]
+    var heading: List[Vec2]
+    var pref: List[Vec2]
+    var body: List[Real]
+    var speed: List[Real]
 
-    def __init__(out self):
-        self.cells = CellSort()
-        self.cid = List[Int]()
-        self.x = List[Real]()
-        self.z = List[Real]()
-
-    def build(mut self):
-        self.cid.clear()
-        for k in range(len(self.x)):
-            self.cid.append(Self._cell(self.x[k]) + Self._cell(self.z[k]) * Self.SIDE)
-        self.cells.build(self.cid, Self.SIDE * Self.SIDE)
-
-    @staticmethod
-    def _cell(v: Real) -> Int:
-        return min(max(Int((v + FLOOR) / SEPARATE), 0), Self.SIDE - 1)
-
-    def push(self, k: Int) -> Tuple[Real, Real]:
-        """The velocity the neighbours of member k push it with."""
-        var px = Real(0)
-        var pz = Real(0)
-        var cx = Self._cell(self.x[k])
-        var cz = Self._cell(self.z[k])
-        for iz in range(max(cz - 1, 0), min(cz + 2, Self.SIDE)):
-            var row = iz * Self.SIDE
-            for at in range(self.cells.start[row + max(cx - 1, 0)], self.cells.start[row + min(cx + 1, Self.SIDE - 1) + 1]):
-                var j = self.cells.items[at]
-                var dx = self.x[k] - self.x[j]
-                var dz = self.z[k] - self.z[j]
-                var d2 = dx * dx + dz * dz
-                if j == k or d2 >= SEPARATE * SEPARATE:
-                    continue
-                var d = sqrt(d2)
-                if d < Real(1e-4):  # at the same place: apart along x, the lower number to the left
-                    px += -PUSH if k < j else PUSH
-                    continue
-                var f = PUSH * (Real(1) / d - Real(1) / SEPARATE)
-                px += dx * f
-                pz += dz * f
-        return (px, pz)
+    def __init__(out self, var avoid: Self.A, params: CrowdParams, body: Real, var lane: List[Real]):
+        var n = len(lane)
+        self.avoider = Avoider[Self.A](avoid^, params)
+        self.lane = lane^
+        self.pos = List[Vec2](length=n, fill=Vec2(0))
+        self.vel = List[Vec2](length=n, fill=Vec2(0))
+        self.heading = List[Vec2](length=n, fill=Vec2(0))
+        self.pref = List[Vec2](length=n, fill=Vec2(0))
+        self.body = List[Real](length=n, fill=body)
+        self.speed = List[Real](length=n, fill=SPEED)
 
 
-def step_members[Bk: StorageBackend](
-    mut w: World[Bk], flow: LoopFlow, mut near: Neighbours, lane: List[Real], mesh: NavMesh, dt: Real
+def step_members[Bk: StorageBackend, A: Avoidance](
+    mut w: World[Bk], flow: LoopFlow, mut st: Steering[A], mesh: NavMesh, dt: Real
 ) raises -> Int:
     """One tick (the module's docstring has the rule). Returns how many members came to a corner this tick."""
     var arrivals = 0
-    for e in w.query2[CrowdPos, CrowdPhase]():
+    var turn_cos = cos(TURN * Real(pi / 180.0) * dt)
+    var turn_sin = sin(TURN * Real(pi / 180.0) * dt)
+    for e in w.query2[CrowdPos, CrowdMember]():
         var p = w.get[CrowdPos](e)
-        var k = w.get[CrowdPhase](e).member()
-        near.x[k] = p.x
-        near.z[k] = p.z
-    near.build()
-    for e in w.query2[CrowdPos, CrowdPhase]():
-        var k = w.get[CrowdPhase](e).member()
+        var m = w.get[CrowdWalk](e)
+        var k = w.get[CrowdMember](e).number
+        var way = flow.way(p.x, p.z, st.lane[k])
+        st.pos[k] = Vec2(p.x, p.z)
+        st.vel[k] = m.vel
+        st.heading[k] = m.heading
+        st.pref[k] = Vec2(way[0], way[1]) * SPEED
+    st.avoider.solve(Vec2(-FLOOR, -FLOOR), Vec2(2 * FLOOR, 2 * FLOOR), st.pos, st.vel, st.body, st.speed, st.pref, dt)
+    for e in w.query2[CrowdPos, CrowdMember]():
+        var k = w.get[CrowdMember](e).number
         var r = w.get[CrowdRoute](e)
-        var x = near.x[k]
-        var z = near.z[k]
-        var way = flow.way(x, z, lane[k])
-        var push = near.push(k)
-        var vx = way[0] * SPEED + push[0]
-        var vz = way[1] * SPEED + push[1]
-        var speed = sqrt(vx * vx + vz * vz)
-        if speed > SPEED:
-            vx *= SPEED / speed
-            vz *= SPEED / speed
-        var to = Vec3(x + vx * dt, Real(0.0), z + vz * dt, Real(0.0))
+        var want = st.avoider.vel[k]
+        var h = turned(st.heading[k], want, turn_cos, turn_sin)
+        var v = h * max(want[0] * h[0] + want[1] * h[1], Real(0))
+        var at = Vec3(st.pos[k][0], Real(0.0), st.pos[k][1], Real(0.0))
+        var to = at + Vec3(v[0], Real(0.0), v[1], Real(0.0)) * dt
         if not mesh.find_span(to):
-            to = mesh.move_along(Vec3(x, Real(0.0), z, Real(0.0)), to)
+            to = mesh.move_along(at, to)
+            v = Vec2(to[0] - at[0], to[2] - at[2]) / dt
         w.set(e, CrowdPos(to[0], to[2]))
+        w.set(e, CrowdWalk(v, h))
         if corner_ahead(to[0], to[2]) == (r.goal + 1) % ROUTES:
             r.goal = (r.goal + 1) % ROUTES
             arrivals += 1
@@ -355,64 +346,85 @@ def step_members[Bk: StorageBackend](
 
 def rows[Bk: StorageBackend](w: World[Bk]) -> List[CrowdRow]:
     var out = List[CrowdRow]()
-    for e in w.query2[CrowdPos, CrowdPhase]():
+    for e in w.query2[CrowdPos, CrowdMember]():
         var p = w.get[CrowdPos](e)
-        var ph = w.get[CrowdPhase](e)
-        var rt = w.get[CrowdRoute](e)
-        out.append(CrowdRow(p.x, p.z, ph.offset, rt.goal))
+        out.append(CrowdRow(p.x, p.z, w.get[CrowdWalk](e).heading, w.get[CrowdMember](e).number))
+    return out^
+
+
+def rows_between(a: List[CrowdRow], b: List[CrowdRow], u: Real) -> List[CrowdRow]:
+    """The rows `u` of the way from a to b, two states of one crowd in the same order."""
+    var out = List[CrowdRow](capacity=len(b))
+    for k in range(len(b)):
+        var x = a[k].x + (b[k].x - a[k].x) * u
+        var z = a[k].z + (b[k].z - a[k].z) * u
+        out.append(CrowdRow(x, z, between(a[k].heading, b[k].heading, u), b[k].member))
     return out^
 
 
 def positions_hash(rows: List[CrowdRow]) -> UInt64:
-    """A hash of the members' positions (quantised to mm), offsets, in the order given. W11: the worker and the page
-    compute it the same way, so equal hashes mean equal crowds."""
+    """A hash of the members' positions (quantised to mm), headings (to a thousandth) and numbers, in the order given. W11:
+    the worker and the page compute it the same way, so equal hashes mean equal crowds."""
     var acc = UInt64(0)
     for r in rows:
-        var x = Float64(r.x)
-        var z = Float64(r.z)
-        var xi = Int(x * 1000.0 + 0.5) if x >= 0 else Int(x * 1000.0 - 0.5)
-        var zi = Int(z * 1000.0 + 0.5) if z >= 0 else Int(z * 1000.0 - 0.5)
-        acc = (acc * UInt64(1000003) + UInt64(xi + 1000000)) % UInt64(1000000007)
-        acc = (acc * UInt64(1000003) + UInt64(zi + 1000000)) % UInt64(1000000007)
-        acc = (acc * UInt64(1000003) + UInt64(r.offset)) % UInt64(1000000007)
+        for v in [r.x, r.z, r.heading[0], r.heading[1]]:
+            var f = Float64(v) * 1000.0
+            var i = Int(f + 0.5) if f >= 0 else Int(f - 0.5)
+            acc = (acc * UInt64(1000003) + UInt64(i + 1000000)) % UInt64(1000000007)
+        acc = (acc * UInt64(1000003) + UInt64(r.member)) % UInt64(1000000007)
     return acc
 
 
-def _rebuild[Bk: StorageBackend](mut w: World[Bk], src: List[CrowdRow]):
-    for r in src:
-        var e = w.spawn()
-        w.set(e, CrowdPos(r.x, r.z))
-        w.set(e, CrowdPhase(r.offset))
-        w.set(e, CrowdRoute(r.goal))
+comptime ROW_FLOATS = 5
 
 
-struct CrowdState(Movable):
+def pack(r: CrowdRow, mut out: List[Float32]):
+    """A row as the Worker sends it to the page: x, z, heading x, heading z, number."""
+    for v in [r.x, r.z, r.heading[0], r.heading[1]]:
+        out.append(Float32(v))
+    out.append(Float32(r.member))
+
+
+def unpack(at: Pointer[Float32, MutUnsafeUntrackedOrigin]) -> CrowdRow:
+    """The row that `pack` wrote at an address."""
+    var f = SIMD[DType.float32, 4](at[], at.unsafe_offset(1)[], at.unsafe_offset(2)[], at.unsafe_offset(3)[])
+    return CrowdRow(Real(f[0]), Real(f[1]), Vec2(Real(f[2]), Real(f[3])), Int(at.unsafe_offset(4)[]))
+
+
+def _copied[From: StorageBackend, To: StorageBackend](src: World[From], mut to: World[To]):
+    for e in src.query2[CrowdPos, CrowdMember]():
+        var c = to.spawn()
+        to.set(c, src.get[CrowdPos](e))
+        to.set(c, src.get[CrowdWalk](e))
+        to.set(c, src.get[CrowdMember](e))
+        to.set(c, src.get[CrowdRoute](e))
+
+
+struct CrowdSim[A: Avoidance](Movable):
     """The crowd in both backends, the way round the loop, and which backend is live."""
 
     var sparse: SparseWorld
     var naive: NaiveWorld
     var mesh: NavMesh
     var flow: LoopFlow
-    var near: Neighbours
-    var lane: List[Real]  # by member number
+    var steer: Steering[Self.A]
     var use_naive: Bool
     var n: Int
     var arrivals: Int  # corner arrivals over the whole run, both backends
 
-    def __init__(out self, n: Int, boxes: List[StaticBox]) raises:
+    def __init__(
+        out self, spots: List[Vec3], var mesh: NavMesh, boxes: List[StaticBox], var avoid: Self.A, params: CrowdParams, body: Real
+    ) raises:
         self.sparse = SparseWorld()
         self.naive = NaiveWorld()
-        self.mesh = floor_mesh(boxes)
-        var spots = start_spots(n, self.mesh)
-        self.lane = lanes(spots)
-        populate(self.sparse, spots)
-        populate(self.naive, spots)
+        self.mesh = mesh^
         self.flow = LoopFlow(boxes)
-        self.near = Neighbours()
-        self.near.x = List[Real](length=n, fill=Real(0))
-        self.near.z = List[Real](length=n, fill=Real(0))
+        var lane = lanes(spots)
+        populate(self.sparse, spots, lane, self.flow)
+        populate(self.naive, spots, lane, self.flow)
+        self.steer = Steering[Self.A](avoid^, params, body, lane^)
         self.use_naive = False
-        self.n = n
+        self.n = len(spots)
         self.arrivals = 0
 
     def backend_name(self) -> String:
@@ -420,9 +432,9 @@ struct CrowdState(Movable):
 
     def step(mut self, dt: Real) raises:
         if self.use_naive:
-            self.arrivals += step_members(self.naive, self.flow, self.near, self.lane, self.mesh, dt)
+            self.arrivals += step_members(self.naive, self.flow, self.steer, self.mesh, dt)
         else:
-            self.arrivals += step_members(self.sparse, self.flow, self.near, self.lane, self.mesh, dt)
+            self.arrivals += step_members(self.sparse, self.flow, self.steer, self.mesh, dt)
 
     def positions(self) raises -> List[CrowdRow]:
         if self.use_naive:
@@ -431,11 +443,24 @@ struct CrowdState(Movable):
 
     def switch(mut self) raises:
         """Flip the live backend. The newly live world is rebuilt from the old one, so the crowd does not jump."""
-        var keep = self.positions()
         if self.use_naive:
             self.sparse = SparseWorld()
-            _rebuild(self.sparse, keep)
+            _copied(self.naive, self.sparse)
         else:
             self.naive = NaiveWorld()
-            _rebuild(self.naive, keep)
+            _copied(self.sparse, self.naive)
         self.use_naive = not self.use_naive
+
+
+comptime CrowdState = CrowdSim[SocialForce]
+
+
+def new_crowd(n: Int, boxes: List[StaticBox]) raises -> CrowdState:
+    """The page's crowd of n members on the floor with these pillars. The method and its numbers come from
+    scripts/crowd_methods.py; docs/design/step7-crowd.md has the comparison."""
+    var params = CrowdParams.default()
+    params.neighbor_dist = 0.9
+    params.max_neighbors = 8
+    var mesh = floor_mesh(boxes)
+    var spots = start_spots(n, mesh, boxes)
+    return CrowdState(spots, mesh^, boxes, SocialForce(tau=0.2, a=4.0, b=0.1), params, body=0.25)

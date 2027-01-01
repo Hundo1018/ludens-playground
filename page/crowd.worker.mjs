@@ -37,7 +37,7 @@ self.onmessage = async (e) => {
         if (x.playground_crowd_step(handle, 1 / 60) !== 0) throw new Error("playground_crowd_step failed");
       }
       const ms = performance.now() - t0;
-      const f = rt.f32(x.playground_crowd_rows(handle), x.playground_crowd_count(handle) * 4).slice();
+      const f = rt.f32(x.playground_crowd_rows(handle), x.playground_crowd_rows_len(handle)).slice();
       postMessage({ id, ok: true, ms, rows: f }, [f.buffer]);
     } else {
       throw new Error("unknown op " + op);
