@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stallLimit } from './stall_limit.mjs';
 
 const [chrome, base, timeoutS = '900', crowdArg = '0,100,2000'] = process.argv.slice(2);
 const crowds = crowdArg.split(',').map((c) => ({ n: Number(c.replace('w', '')), worker: c.endsWith('w') }));
@@ -25,7 +26,7 @@ const problems = [];
 let proc = null; let profile = null;
 const stop = () => { if (proc) proc.kill(); if (profile) { try { rmSync(profile, { recursive: true, force: true }); } catch {} } proc = null; profile = null; };
 const done = (c) => { stop(); process.exit(c); };
-setTimeout(() => { console.log('interp-check: timed out'); done(1); }, Number(timeoutS) * 1000);
+stallLimit('interp-check', timeoutS, () => done(1));
 const need = (cond, what) => { console.log(`  [${cond ? 'PASS' : 'FAIL'}] ${what}`); if (!cond) problems.push(what); };
 // one browser per case (#146): with five pages in one tab, CI stalled in the sixth (100 members in the Worker,
 // interpolation on) until the 1,500 s limit; with a fresh tab per case in one browser it stalled in the second. Each

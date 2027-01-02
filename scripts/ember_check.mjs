@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { png } from './frame_png.mjs';
+import { stallLimit } from './stall_limit.mjs';
 
 const [chrome, url, prefix, timeoutS = '600', nativeHash = ''] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), 'ember-check-'));
@@ -17,7 +18,7 @@ const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-san
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
   '--window-size=1320,900', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
-setTimeout(() => { console.log('ember_check: timed out'); done(1); }, Number(timeoutS) * 1000);
+stallLimit('ember_check', timeoutS, () => done(1));
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
 const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);

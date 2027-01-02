@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { stallLimit } from './stall_limit.mjs';
 
 const [chrome, base, outDir] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -15,7 +16,7 @@ const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-san
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
   '--window-size=1280,760', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
-setTimeout(() => { console.log('review-probe: timed out'); done(1); }, 600 * 1000);
+stallLimit('review-probe', 600, () => done(1));
 const port = await new Promise((res) => { let b = ''; proc.stderr.on('data', (d) => { b += d; const m = b.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//); if (m) res(m[1]); }); });
 const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);

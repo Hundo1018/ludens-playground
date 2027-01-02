@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stallLimit } from './stall_limit.mjs';
 
 const [chrome, url, timeoutS = '240'] = process.argv.slice(2);
 if (!chrome || !url) { console.error('usage: node scripts/touch_check.mjs <chrome> <url> [timeout_s]'); process.exit(2); }
@@ -24,7 +25,7 @@ const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-san
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
   '--window-size=393,851', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const finish = (code) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(code); };
-setTimeout(() => { console.log('touch-check: timed out'); finish(1); }, Number(timeoutS) * 1000);
+stallLimit('touch-check', timeoutS, () => finish(1));
 
 const port = await new Promise((res) => {
   let b = '';
