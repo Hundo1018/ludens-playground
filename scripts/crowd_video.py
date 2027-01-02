@@ -6,11 +6,13 @@
 
 Each member is an ellipse as wide as the shoulders (0.5 m) with a line to where it faces. Blue: ordinary. Orange: nearer than
 two bodies (0.5 m) to somebody. Red: made less than 0.7 m in the second around the frame. The positions are a run's own
-(build/crowd_methods, 10 a second), drawn 30 times a second with straight lines between them.
+(build/crowd_methods, 10 a second), drawn 20 times a second with straight lines between them.
 
 Needs numpy, Pillow and ffmpeg. Build build/crowd_methods first (scripts/crowd_methods.py says how).
 """
 import argparse
+import functools
+import multiprocessing
 import pathlib
 import subprocess
 import sys
@@ -22,9 +24,9 @@ from PIL import Image, ImageDraw, ImageFont
 from crowd_methods import chosen, run
 
 RATE = 10  # positions a second in a trace
-FPS = 30
-PANEL = 640  # pixels a side
-TITLE = 44
+FPS = 20
+PANEL = 480  # pixels a side
+TITLE = 56
 OVER = 2  # drawn this much larger, then scaled down: smooth edges
 ORDINARY, NEAR, STILL = (66, 108, 176), (240, 140, 30), (205, 35, 45)
 FLOOR, PILLAR, INK = (244, 244, 241), (150, 150, 146), (30, 30, 30)
@@ -74,6 +76,21 @@ def panel(title: str, font: ImageFont.FreeTypeFont, view: tuple, boxes: np.ndarr
     return im.resize((PANEL, PANEL + TITLE), Image.Resampling.LANCZOS)
 
 
+def draw(runs: list, font: str, view: tuple, columns: int, start: int, f: int) -> bytes:
+    """Frame f of the video: a panel a run."""
+    t = start * RATE + f * RATE / FPS
+    k, u = int(t), t - int(t)
+    half = RATE // 2
+    frame = Image.new("RGB", (PANEL * columns, (PANEL + TITLE) * -(-len(runs) // columns)), (255, 255, 255))
+    for i, (title, boxes, rows) in enumerate(runs):
+        now = rows[k] * (1 - u) + rows[k + 1] * u
+        near = nearest(now[:, :2]) < 0.5
+        still = np.linalg.norm(rows[k + half, :, :2] - rows[k - half, :, :2], axis=1) < 0.7
+        text = f"{title}\n< 0.5 m：{100 * near.mean():.1f} %　幾乎不動：{100 * still.mean():.1f} %"
+        frame.paste(panel(text, ImageFont.truetype(font, 18 * OVER), view, boxes, now, near, still), (PANEL * (i % columns), (PANEL + TITLE) * (i // columns)))
+    return frame.tobytes()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("names", nargs="*", help="of benchmarks/crowd_methods.json; default: those with a title")
@@ -88,7 +105,6 @@ def main() -> int:
     ap.add_argument("--font", default="/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc")
     a = ap.parse_args()
     shown = [c for c in chosen() if (c["name"] in a.names if a.names else "title" in c)]
-    font = ImageFont.truetype(a.font, 20 * OVER)
     runs = []
     with tempfile.TemporaryDirectory() as tmp:
         for i, c in enumerate(shown):
@@ -96,22 +112,12 @@ def main() -> int:
             run(c["method"], (a.members, a.seed, a.pillars), a.start + a.seconds + 1, c["settings"], trace)
             boxes, rows = read(trace)
             runs.append((c.get("title", c["name"]), boxes, rows))
-    half = RATE // 2
-    down = -(-len(runs) // a.columns)
-    size = (PANEL * a.columns, (PANEL + TITLE) * down)
+    size = (PANEL * a.columns, (PANEL + TITLE) * -(-len(runs) // a.columns))
     enc = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}", "-r", str(FPS),
-                            "-i", "-", "-c:v", "libx264", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", a.out], stdin=subprocess.PIPE)
-    for f in range(a.seconds * FPS):
-        t = a.start * RATE + f * RATE / FPS
-        k, u = int(t), t - int(t)
-        frame = Image.new("RGB", size, (255, 255, 255))
-        for i, (title, boxes, rows) in enumerate(runs):
-            now = rows[k] * (1 - u) + rows[k + 1] * u
-            near = nearest(now[:, :2]) < 0.5
-            still = np.linalg.norm(rows[k + half, :, :2] - rows[k - half, :, :2], axis=1) < 0.7
-            text = f"{title}　< 0.5 m：{100 * near.mean():.1f} %　幾乎不動：{100 * still.mean():.1f} %"
-            frame.paste(panel(text, font, a.view, boxes, now, near, still), (PANEL * (i % a.columns), (PANEL + TITLE) * (i // a.columns)))
-        enc.stdin.write(frame.tobytes())
+                            "-i", "-", "-c:v", "libx264", "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", a.out], stdin=subprocess.PIPE)
+    with multiprocessing.Pool() as pool:
+        for frame in pool.imap(functools.partial(draw, runs, a.font, tuple(a.view), a.columns, a.start), range(a.seconds * FPS)):
+            enc.stdin.write(frame)
     enc.stdin.close()
     return enc.wait()
 
