@@ -28,6 +28,7 @@ in front of the plane with `tan(fov / 2) * CAM_DIST = half_height` shows the pla
 orthographic camera does, so the two line up and everything behind the plane moves less (real parallax).
 """
 
+from diag.bytes import FNV_OFFSET, fold
 from std.math import sqrt, tan, atan2
 from geometry.vec import Real, Vec2, Vec3
 from geometry.quat import Quat
@@ -1351,9 +1352,9 @@ struct Stage(Movable):
 
     def hash(self) -> UInt64:
         """What the stage holds, for the native and wasm64 comparison: counts and the particles' state."""
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         for v in [self.ticks, self.vis.entity_count(), len(self.statics), self.track.code(), self.parts.live_total, Int(self.shake.trauma * 1000)]:
-            h = (h ^ UInt64(v)) * 0x100000001B3
+            h = fold(h, UInt64(v))
         for c in self.counts:
-            h = (h ^ UInt64(c)) * 0x100000001B3
+            h = fold(h, UInt64(c))
         return h ^ self.parts.state_hash()

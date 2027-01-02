@@ -11,6 +11,7 @@ What is in the scene:
   bloom.
 
 Everything follows from the seed and the number of `step` calls: `hash()` is the same on native and wasm64."""
+from diag.bytes import fold
 from embed.world import EmbedWorld, EVENT_BEGAN
 from game.draw_item import DrawItem, MAT_PBR, MAT_COLOR
 from game.particles import ParticleSystem
@@ -368,7 +369,7 @@ struct Showcase(Movable):
 
     def hash(self) -> UInt64:
         var h = self.world.hash()
-        h = (h ^ self.particles.state_hash()) * UInt64(0x100000001B3)
-        h = (h ^ UInt64(self.tick)) * UInt64(0x100000001B3)
-        h = (h ^ UInt64(self.bursts)) * UInt64(0x100000001B3)
+        h = fold(h, self.particles.state_hash())
+        h = fold(h, UInt64(self.tick))
+        h = fold(h, UInt64(self.bursts))
         return h

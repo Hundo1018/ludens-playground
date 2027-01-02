@@ -17,6 +17,7 @@ rotation with ludens-core's embed.world.quantize_rotation (ludens-engine#75, ROA
 point of dequantise -> teleport -> state -> round.
 """
 from std.math import sqrt
+from diag.bytes import FNV_OFFSET, fnv1a, put, take
 from geometry.vec import Real, Vec3
 from geometry.quat import Quat
 from embed.world import EmbedWorld, quantize_rotation, dequantize_rotation
@@ -35,8 +36,7 @@ comptime CRATE_MASS = Real(2000.0)
 comptime CRATE_SPEED = Real(30.0)  # m/s toward the wall (-z)
 comptime FIRE_TICK = 10  # player 0 holds fire on ticks 10..12 (the crate is launched once)
 comptime ROT_SCALE = Real(1000000.0)
-comptime FNV_OFFSET = UInt64(0xCBF29CE484222325)
-comptime FNV_PRIME = UInt64(0x100000001B3)
+comptime _TRUNCATED: StaticString = "fracture sim: state bytes end early"
 
 
 def _rot_ints(q: Quat) -> List[Int]:
@@ -156,18 +156,18 @@ struct FractureSim(NetSim):
         var out = List[UInt8]()
         try:
             for v in self.state_ints():
-                _put(out, v)
+                put(out, v)
         except:
             pass  # state() raises only on a stale handle, which the readers check first
         return out^
 
     def load(mut self, data: List[UInt8]) raises:
         var pos = 0
-        self.now = _get(data, pos)
-        self.events = _get(data, pos)
-        var fired = _get(data, pos) != 0
+        self.now = take[DType.int](data, pos, _TRUNCATED)
+        self.events = take[DType.int](data, pos, _TRUNCATED)
+        var fired = take[DType.int](data, pos, _TRUNCATED) != 0
         for h in self.frags:
-            var alive = _get(data, pos) != 0
+            var alive = take[DType.int](data, pos, _TRUNCATED) != 0
             var p = _read_pose(data, pos)
             if alive and self.world.is_alive(h):
                 self.world.teleport(h, p[0], p[1])
@@ -211,37 +211,17 @@ struct FractureSim(NetSim):
 
 
 def _read_pose(data: List[UInt8], mut pos: Int) raises -> Tuple[Vec3, Quat]:
-    var x = Real(_get(data, pos)) / 1000.0
-    var y = Real(_get(data, pos)) / 1000.0
-    var z = Real(_get(data, pos)) / 1000.0
+    var x = Real(take[DType.int](data, pos, _TRUNCATED)) / 1000.0
+    var y = Real(take[DType.int](data, pos, _TRUNCATED)) / 1000.0
+    var z = Real(take[DType.int](data, pos, _TRUNCATED)) / 1000.0
     var r = List[Int]()
     for _ in range(4):
-        r.append(_get(data, pos))
+        r.append(take[DType.int](data, pos, _TRUNCATED))
     return (Vec3(x, y, z, 0.0), dequantize_rotation(r, ROT_SCALE))
 
 
-def _put(mut out: List[UInt8], v: Int):
-    var u = UInt64(v)
-    for k in range(8):
-        out.append(UInt8((u >> UInt64(8 * k)) & UInt64(255)))
-
-
-def _get(data: List[UInt8], mut pos: Int) raises -> Int:
-    if pos + 8 > len(data):
-        raise Error("fracture sim: state bytes end early")
-    var u = UInt64(0)
-    for k in range(8):
-        u |= UInt64(data[pos + k]) << UInt64(8 * k)
-    pos += 8
-    return Int(u)
-
-
 def _fnv(h: UInt64, v: Int) -> UInt64:
-    var out = h
-    var u = UInt64(v)
-    for k in range(8):
-        out = (out ^ ((u >> UInt64(8 * k)) & UInt64(255))) * FNV_PRIME
-    return out
+    return fnv1a(Span(v.as_bytes[endian=.little]()), h)
 
 
 def fire_script(p: Int, t: Int) -> PlayerInput:

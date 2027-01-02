@@ -38,6 +38,7 @@ from physics.rigid6 import QuatBody6, Inertia3
 from procedural.camera_math import CameraPose
 from scheduler.timers import TimerHeap, TimerFire
 from std.math import sqrt
+from diag.bytes import fnv1a
 from game.draw_item import DrawItem, MAT_COLOR, MAT_UV, MAT_TRIPLANAR, MAT_SKY  # re-exported: hosts import them from here
 
 comptime DT: Real = 1.0 / 60.0
@@ -140,9 +141,6 @@ enum Cue(Equatable, ImplicitlyCopyable, Writable):
         return None
 
 
-comptime FNV_OFFSET = UInt64(0xCBF29CE484222325)
-comptime FNV_PRIME = UInt64(0x100000001B3)
-
 # What falls from the sky once 4 spheres are in: written as an event sheet, so the rule is data, not code.
 comptime SHEET = """
 event 1
@@ -208,10 +206,7 @@ struct ChaserHost(BtHost):
 
 
 def _mix(h: UInt64, v: UInt64) -> UInt64:
-    var x = h
-    for i in range(8):
-        x = (x ^ ((v >> UInt64(i * 8)) & UInt64(0xFF))) * FNV_PRIME
-    return x
+    return fnv1a(Span(v.as_bytes[endian=.little]()), h)
 
 
 

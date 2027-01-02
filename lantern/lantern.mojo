@@ -15,6 +15,7 @@ Gaps the skills hit: typewriter reveal, backlog, auto and skip-read (ludens-engi
 images were #191; they are now sprites (lantern/art.mojo). Ink or Yarn scripts would go through ludens-engine `scripts/dialogue_import.py` first.
 """
 
+from diag.bytes import FNV_OFFSET, fold
 from gameplay.dialogue import DialogueGraph, DialogueState
 from gameplay.flow import Flags
 from gameplay.save import SaveWriter, SaveReader
@@ -151,11 +152,11 @@ struct Lantern(Movable):
         self.flags.load(r.raw("flags"))
 
     def hash(self) -> UInt64:
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         for v in [self.st.node, 1 if self.st.done else 0, self.steps]:
-            h = (h ^ UInt64(v)) * 0x100000001B3
+            h = fold(h, UInt64(v))
         for i in range(len(self.flags.names)):
-            h = (h ^ UInt64(self.flags.get(i))) * 0x100000001B3
+            h = fold(h, UInt64(self.flags.get(i)))
         for s in self.seen:
-            h = (h ^ UInt64(1 if s else 0)) * 0x100000001B3
+            h = fold(h, UInt64(1 if s else 0))
         return h
