@@ -39,7 +39,9 @@ from gameplay.netcode import SnapshotClient
 from app.crowd_probe import PROBE_HEAD, probe_rows, probe_vertices
 from app.crowd_replies import CrowdReplies
 from app.crowd_tiers import CrowdTiers
-from crowd import CrowdState, CrowdRow, positions_hash
+from app.gait import CrowdGait, Stride, stride_for
+from app.heading import yaw_of
+from app.crowd import SPEED, CrowdState, CrowdRow, new_crowd, positions_hash, rows_between, unpack, ROW_FLOATS
 from town import Town, RESIDENTS, CONTACT_R
 from geometry.mat import Mat4, transform_point4
 from game.draw_item import DrawItem
@@ -231,7 +233,7 @@ struct Host(Movable):
     var no_tex: Bool  # debug (?notex): the ground and Fox textures are not uploaded, so the same frame shows the untextured look
     var clock: Float64  # seconds of animation, advanced per frame
     var skins: Optional[Skins]  # None until the meshes and the wall texture are registered with the renderer
-    var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities, flow field), None until asked for
+    var crowd: Optional[CrowdState]  # the crowd of step 7 (ecs entities in lanes that avoid each other), None until asked for
     var crowd_ext: Bool  # W11: the crowd's rows come from the worker (playground_host_crowd_feed); the page does not step it
     var replies: CrowdReplies  # #146, #179: the worker's replies, the next request and the crowd's drawn time
     var town: Optional[Town]  # the town's residents (ORCA, corner routes) and a guard; None until asked for
@@ -262,6 +264,8 @@ struct Host(Movable):
     var c3_job: Optional[C3Job]
     var b3_job: Optional[B3Job]
     var palette_dropped: Int  # skinned members that did not fit PALETTE_MATRICES, counted since the page started
+    var stride: Optional[Stride]  # the way CesiumMan's walk covers, and its poses; made with the character
+    var gait: CrowdGait  # how far each crowd member is in its stride
     var tiers: CrowdTiers  # which tier each crowd member is in (reference baselines A and A2)
     var crowd_culled: Int  # W11: crowd members outside the view, not skinned, counted since the page started
     var crowd_lod: Bool  # W11: the far-member LOD is on (default); playground_host_crowd_lod(app, 0) turns it off for the palette-drop check
@@ -364,6 +368,8 @@ struct Host(Movable):
         self.b3_job = None
         self.palette_dropped = 0
         self.tiers = CrowdTiers()
+        self.stride = None
+        self.gait = CrowdGait()
         self.crowd_culled = 0
         self.crowd_lod = True
         self.crowd_probe = 0
@@ -663,16 +669,15 @@ struct Host(Movable):
         self.drawn[DRAWN_POSE_CHARS] = Float64(self.pose_hash)
         var crowd_lo = len(pal)
         var crowd_hi = len(pal)
-        # crowd (step 7): the live backend's members, each at its own clip phase, one palette each after the two above.
+        # crowd (step 7): the live backend's members, each at the pose its way walked gives (app/gait.mojo).
         # The palette is a list of floats, 16 per matrix; pose_id is a matrix index.
         var crowd_rows = List[CrowdRow]()
-        # the clock's fraction of a clip frame: every crowd member and town resident on the default clip shares it, so
-        # the palette table still keys on the whole frame
+        # the clock's fraction of a clip frame, for the town's residents on the default clip and the slope's figure
         var clip_f = self.clock * Float64(c.fps)
         # a clock a rounding error short of a whole frame counts as that frame: its fraction (0.99999999999999) added to the
         # clip's last frame rounds to the frame past the end, which pose_palette_blend refuses, and the page stopped there
         var clip_frame = Int(clip_f + 1e-6)
-        var crowd_frac = max(0.0, clip_f - Float64(clip_frame)) if lerp_on else 0.0
+        var town_frac = max(0.0, clip_f - Float64(clip_frame)) if lerp_on else 0.0
         var crowd_bases = List[Int]()
         var crowd_idx = List[Int]()  # the row of each base: the members the palette holds, in the frustum
         if self.crowd:
@@ -699,16 +704,11 @@ struct Host(Movable):
                 self.crowd = cs^
                 var ti = perf_counter_ns()
                 if lerp_on and len(self.crowd_prev) == len(crowd_rows):
-                    var a = Float64(self.loop.alpha)
-                    for k in range(len(crowd_rows)):
-                        crowd_rows[k].x = self.crowd_prev[k].x + (crowd_rows[k].x - self.crowd_prev[k].x) * Real(a)
-                        crowd_rows[k].z = self.crowd_prev[k].z + (crowd_rows[k].z - self.crowd_prev[k].z) * Real(a)
+                    crowd_rows = rows_between(self.crowd_prev, crowd_rows, Real(self.loop.alpha))
                 interp_ns += perf_counter_ns() - ti
             # Tiers (reference baseline A): app/crowd_tiers.mojo ranks the crowd by distance, with hysteresis (#155). Every tier
-            # draws a member at its own clip phase: poses are shared by clip frame, so the whole crowd needs at most one per
-            # frame of the walk clip (33) whatever its size. The far tier had 16 phases of its own before, and a member that
-            # crossed into or out of it jumped to another part of its stride (#155: a vertex moved up to 650 mm in a frame,
-            # 44 mm in an ordinary one).
+            # draws a member at its own place in its stride (app/gait.mojo): the poses are shared, so the whole crowd needs at
+            # most the stride's POSES whatever its size.
             # W11 LOD: a member outside the view (20 % margin) gets no pose and no draw; its row is still stepped.
             var sx = Float64(0)
             var sz = Float64(0)
@@ -731,19 +731,21 @@ struct Host(Movable):
                     vis.append(k)
                 else:
                     self.crowd_culled += 1
+            ref stride = self.stride.value()
+            self.gait.advance(crowd_rows, stride)  # culled members walk on too
             self.tiers.rank(dist)
             var order = self.tiers.draw_order(vis)
-            # B5 (ludens-engine#71, #87): the crowd's poses go through the engine's PaletteTable, keyed by the walk clip's
-            # frame, so members that show the same frame share one copy of it
+            # B5 (ludens-engine#71, #87): the crowd's poses go through the engine's PaletteTable, so members that show the same
+            # one share a copy of it
             var table = PaletteTable(PALETTE_MATRICES)
             table.begin()
             _ = table.add(-1, pal)  # the characters above, at base 0 as before
             for j in range(len(order)):
                 var k = order[j]
-                var fr = (clip_frame + crowd_rows[k].offset) % c.frames
-                var b = table.find(fr)
+                var pose = stride.pose(self.gait.walked[k])
+                var b = table.find(pose)
                 if b is None:
-                    b = table.add(fr, pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac))
+                    b = table.add(pose, stride.poses[pose])
                 guard case .some(base) = b else:
                     self.palette_dropped += len(order) - j
                     break
@@ -755,7 +757,7 @@ struct Host(Movable):
                     self.probe_verts.clear()
                 elif len(self.probe_verts) == 0:
                     self.probe_verts = probe_vertices(c)
-                self.probe = probe_rows(c, self.probe_verts, pal, crowd_rows, crowd_idx, crowd_bases, self.tiers)
+                self.probe = probe_rows(c, self.probe_verts, pal, crowd_rows, crowd_idx, crowd_bases, self.tiers, stride.yaw)
             crowd_hi = len(pal)
         # the town (plan stage 3): 24 residents and the guard, each a CesiumMan at its ORCA position, its clip phase spread
         var town_rows = List[Vec3]()
@@ -787,7 +789,7 @@ struct Host(Movable):
                         town_yaw.append(Float64(tb.drawn_yaw(k, tm)))
                 else:
                     var fr = (clip_frame + 7 * k) % c.frames
-                    pal.extend(pose_palette_blend(c, c.clip, Float64(fr) + crowd_frac) if lerp_on else pose_palette_frame(c, fr))
+                    pal.extend(pose_palette_blend(c, c.clip, Float64(fr) + town_frac) if lerp_on else pose_palette_frame(c, fr))
                     town_yaw.append(0.0)
                 var ti = perf_counter_ns()
                 var tp = tn.crowd.pos[k]
@@ -814,7 +816,7 @@ struct Host(Movable):
             ref clip = c.motion[1]  # the slow walk (kind 102)
             var nfr = len(clip) // (10 * c.joint_count)
             var fr = clip_frame % nfr
-            var ik_frac = crowd_frac  # the same clock and fps
+            var ik_frac = town_frac  # the same clock and fps
             if len(self.ik_yaws) != nfr:
                 var cc = c.copy()
                 cc.clip = clip.copy()
@@ -873,27 +875,21 @@ struct Host(Movable):
         self.prot.append(Float64(player[0]))
         self.prot.append(Float64(player[2]))
         self.prot.append(Float64(atan2(vel[0], vel[2])) if speed >= 0.2 else prot_heading)
-        # the crowd: each member at its position on the floor (the flow field's), feet on the ground
+        # the crowd: each member at its position on the floor, turned so that its clip walks along its heading
         for k in range(len(crowd_bases)):  # the members that fit the palette and the view (the rest were dropped above)
             var r = crowd_rows[crowd_idx[k]]
-            var pos = Vec3(Real(r.x), Real(0.0), Real(r.z), Real(0.0))
-            self.renderer.value().push(DrawItem(
-                -1, pos, 0.0, 0.0, 0.0, 1.0,
-                Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), Vec3(Real(0.85), Real(0.9), Real(1.0), Real(0.0)),
-                skins.cesium, crowd_bases[k], cesium_mat, LAYER_CESIUM,
+            self.renderer.value().push(standing(
+                r.x, r.z, Float64(yaw_of(r.heading) - self.stride.value().yaw), Vec3(Real(0.85), Real(0.9), Real(1.0), Real(0.0)),
+                skins.cesium, crowd_bases[k], cesium_mat,
             ))
 
         for k in range(len(town_rows)):
             if k == town_guard and self.guard_down > 0:
                 continue  # B4: the guard lies on the ground (V5: drawn below on the figure's bodies)
-            var tp = town_rows[k]
-            var pos = Vec3(tp[0], Real(0.0), tp[2], Real(0.0))
-            var hy = town_yaw[k] * 0.5
-            self.renderer.value().push(DrawItem(
-                -1, pos, 0.0, sin(hy), 0.0, cos(hy),
-                Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
+            self.renderer.value().push(standing(
+                town_rows[k][0], town_rows[k][2], town_yaw[k],
                 Vec3(Real(1.0), Real(0.45), Real(0.4), Real(0.0)) if k == town_guard else Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)),
-                skins.cesium, town_bases[k], cesium_mat, LAYER_CESIUM,
+                skins.cesium, town_bases[k], cesium_mat,
             ))
         for base in rag_items:
             self.renderer.value().push(DrawItem(
@@ -1087,6 +1083,15 @@ comptime IK_RAMP_X1 = 9.0
 comptime IK_RAMP_Y = 0.6
 comptime IK_RAMP_Z = -8.0
 comptime IK_RAMP_DEG = 20.0
+
+
+def standing(x: Real, z: Real, yaw: Float64, tint: Vec3, mesh: Int, pose: Int, material: Int) -> DrawItem:
+    """A CesiumMan on the floor at (x, z), turned by `yaw` about +Y, in the pose at palette base `pose`."""
+    var h = yaw * 0.5
+    return DrawItem(
+        -1, Vec3(x, Real(0.0), z, Real(0.0)), 0.0, sin(h), 0.0, cos(h),
+        Vec3(Real(1.0), Real(1.0), Real(1.0), Real(0.0)), tint, mesh, pose, material, LAYER_CESIUM,
+    )
 
 
 # the skinned palette holds this many matrices (the engine's limit); a member takes one matrix per joint
@@ -1347,6 +1352,7 @@ def playground_host_asset(app: UInt64, kind: Int32, ptr: UInt64, length: UInt64)
         match what:
             case .cesium():
                 h[].cesium = parse_character(bytes, 101)  # the CMU walk, retargeted in place (step 6.2)
+                h[].stride = stride_for(h[].cesium.value(), SPEED)
             case .fox():
                 h[].fox = parse_character(bytes, 101)  # the Walk clip: the converter writes Survey 100, Walk 101, Run 102
                 h[].fox_clips = List[Character]()
@@ -1575,7 +1581,7 @@ def playground_host_client_hash(handle: UInt64) abi("C") -> Int32:
 
 @export
 def playground_host_crowd(app: UInt64, n: Int32) abi("C") -> Int32:
-    """Step 7: a crowd of n members (0 removes it): ecs entities in both backends, moved by the flow field, drawn as
+    """Step 7: a crowd of n members (0 removes it): ecs entities in both backends, moved by app/crowd.mojo, drawn as
     skinned CesiumMan. Returns n; -1 if n is out of range; -2 if the crowd could not be built (printed); -4 if the
     characters on the page and the crowd would need more than PALETTE_MATRICES matrices (the town's residents count, once
     the assets are up). A member that does not fit when the town is switched on after the crowd is dropped and counted
@@ -1592,13 +1598,13 @@ def playground_host_crowd(app: UInt64, n: Int32) abi("C") -> Int32:
         var residents = 0
         if h[].town:
             residents = len(h[].town.value().crowd.pos)
-        var poses = min(Int(n), h[].cesium.value().frames)  # members at the same clip frame share a pose
+        var poses = min(Int(n), len(h[].stride.value().poses))  # members at the same place in their stride share a pose
         var need = fixed + (residents + poses) * per
         if need > PALETTE_MATRICES:
             return -4
     try:
         h[].tiers = CrowdTiers()
-        h[].crowd = CrowdState(Int(n), h[].world.value().world.static_boxes(-20.0, -20.0, 20.0, 20.0, 1.0))
+        h[].crowd = new_crowd(Int(n), h[].world.value().world.static_boxes(-20.0, -20.0, 20.0, 20.0, 1.0))
         return n
     except e:
         print("playground_host_crowd:", e)
@@ -2073,7 +2079,7 @@ def playground_host_crowd_hash_after(app: UInt64, n: Int32, ticks: Int32) abi("C
         return -1
     try:
         var boxes = h[].world.value().world.static_boxes(-20.0, -20.0, 20.0, 20.0, 1.0)
-        var cs = CrowdState(Int(n), boxes)
+        var cs = new_crowd(Int(n), boxes)
         for _ in range(Int(ticks)):
             cs.step(Real(1.0 / 60.0))
         return Int32(positions_hash(cs.positions()))
@@ -2118,8 +2124,14 @@ def playground_host_crowd_ext(app: UInt64, on: Int32) abi("C") -> Int32:
 
 
 @export
+def playground_host_crowd_row_bytes(app: UInt64) abi("C") -> Int32:
+    """The bytes of a member's row in playground_host_crowd_feed."""
+    return Int32(4 * ROW_FLOATS)
+
+
+@export
 def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> Int32:
-    """W11: the worker's rows for this frame: n members, 4 f32 each (x, z, offset, goal) at wasm address ptr. 0, or -1.
+    """W11: the worker's rows for this frame: n members, ROW_FLOATS f32 each (app/crowd.mojo's `pack`) at wasm address ptr. 0, or -1.
     A drawn reply's list is refilled for the new one."""
     var h = _host(app)
     if n < 0:
@@ -2128,8 +2140,7 @@ def playground_host_crowd_feed(app: UInt64, ptr: UInt64, n: Int32) abi("C") -> I
     var rows = h[].replies.take_list()
     rows.reserve(Int(n))
     for i in range(Int(n)):
-        rows.append(CrowdRow(Real(Float64(src.unsafe_offset(4 * i)[])), Real(Float64(src.unsafe_offset(4 * i + 1)[])),
-                             Int(src.unsafe_offset(4 * i + 2)[]), Int(src.unsafe_offset(4 * i + 3)[])))
+        rows.append(unpack(src.unsafe_offset(ROW_FLOATS * i)))
     h[].replies.feed(rows^)
     return 0
 

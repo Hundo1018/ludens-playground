@@ -59,7 +59,7 @@ async function startCrowdWorker(rt, x, app, n) {
   const init = await call({ op: "init", n, boxes });
   if (!init.ok) { w.terminate(); throw new Error("crowd worker: " + init.error); }
   if (x.playground_host_crowd_ext(app, 1) !== 0) { w.terminate(); throw new Error("crowd worker: no crowd on the host"); }
-  const cw = { w, busy: false, n, rt, x, app, stage: rt.alloc(Math.max(16, n * 16)) };
+  const cw = { w, busy: false, n, rt, x, app, stage: rt.alloc(n * x.playground_host_crowd_row_bytes(app)) };
   // after init the replies are only steps: handled here, without a promise or a lookup per frame
   w.onmessage = (e) => {
     cw.busy = false;

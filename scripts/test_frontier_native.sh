@@ -68,6 +68,8 @@ python3 -m ludens_wasm_rt.build_wasm \
   -I build/deps/ludens-engine -I . -I app \
   tests/crowd_native.mojo --target native -o build/crowd_native
 build/crowd_native
+# #183: a crowd member's heading, and the stride that keeps its planted foot where it is
+bash scripts/test_native.sh tests/gait_native.mojo
 # #155: the crowd's tiers: budgets, hysteresis, the view does not change a tier
 python3 -m ludens_wasm_rt.build_wasm \
   --lib build/deps/ludens-core --lib build/deps/wgpu-mojo --lib build/deps/miniaudio-mojo --lib build/deps/ludens-engine --lib . \
