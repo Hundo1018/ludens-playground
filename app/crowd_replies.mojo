@@ -12,7 +12,8 @@ goes back. A Worker that falls more than BEHIND_MAX ticks behind the world canno
 crowd is that much later from then on."""
 from std.math import floor
 
-from app.crowd import CrowdRow
+from app.crowd import CrowdRow, rows_between
+from geometry.vec import Real
 
 comptime DELAY = 3  # world ticks the crowd is drawn behind the world, as before #179
 # Ticks the Worker runs ahead. One request at a time: the snapshot in hand was asked for up to two reply times before the next
@@ -104,13 +105,5 @@ struct CrowdReplies(Movable):
             return List[CrowdRow]()
         if len(self.hist) == 1 or self.shown <= Float64(self.ticks[0]):
             return self.hist[0].copy()
-        ref a = self.hist[0]
-        ref b = self.hist[1]
         var u = (self.shown - Float64(self.ticks[0])) / Float64(self.ticks[1] - self.ticks[0])
-        var out = List[CrowdRow](capacity=len(b))
-        for k in range(len(b)):
-            var row = b[k]
-            row.x = a[k].x + (b[k].x - a[k].x) * type_of(row.x)(u)
-            row.z = a[k].z + (b[k].z - a[k].z) * type_of(row.z)(u)
-            out.append(row)
-        return out^
+        return rows_between(self.hist[0], self.hist[1], Real(u))

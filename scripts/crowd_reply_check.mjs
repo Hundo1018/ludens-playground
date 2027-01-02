@@ -5,8 +5,9 @@
 // not the crowd's drawn time. The positions are the drawn ones of every member (playground_host_crowd_probe 2).
 // Part 1, 200 and 2,000 members: frames of 17, 33, 50, 67 and 100 ms, and 17 ms with a 200 ms stall every 40 frames: no
 // member moves more than EXCESS_MM farther than SPEED times the time that passed. Twice: with the page's thread held that
-// long on the real clock (Chrome's refresh decides the rest, so the frame times are printed), and with the clock the page
-// reads from requestAnimationFrame set to exactly these times.
+// long on the real clock (Chrome's refresh decides the rest, so the frame times are printed), and held as long again with the
+// clock the page reads from requestAnimationFrame set to exactly these times: the Worker has the time to answer that it has
+// on a real page. (Until #183 these frames came at Chrome's 60 Hz, so at 100 ms the Worker had to run at six times the real speed.)
 // Part 2, one tick a frame, 2,000 members: every reply 1 to 8 frames late, and one reply 40 frames late: no member moves
 // more than two steps in a frame, and the crowd is back at its wanted time (drawn 12 and 14) within 30 frames of the
 // lateness starting, or of the one late reply.
@@ -110,7 +111,7 @@ const setup = (members) => `(async () => {
     while (rows.length < count) {
       const hold = stall && rows.length % 40 === 39 ? stall : ms;
       if (exact) window.__now += hold;
-      else while (performance.now() < end + hold - 12) { /* a long frame on the page's thread; the next refresh is up to 16.7 ms away */ }
+      while (performance.now() < end + hold - 12) { /* a long frame on the page's thread; the next refresh is up to 16.7 ms away */ }
       await raf();
       if (h.error) throw new Error(h.error);
       if (h.calls === calls) continue;

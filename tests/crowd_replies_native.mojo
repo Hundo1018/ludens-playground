@@ -4,7 +4,7 @@
 from harness.runner import Suite
 from app.crowd import CrowdRow
 from app.crowd_replies import CrowdReplies, ASK_MAX, BEHIND_MAX, DELAY, LEAD
-from geometry.vec import Real
+from geometry.vec import Real, Vec2
 
 
 struct Rig(Movable):
@@ -43,7 +43,7 @@ struct Rig(Movable):
             self.out = False
             var rows = self.r.take_list()
             for _ in range(3):
-                rows.append(CrowdRow(Real(self.start + self.worker), Real(0), 0, 0))
+                rows.append(CrowdRow(Real(self.start + self.worker), Real(0), Vec2(1, 0), 0))
             self.r.feed(rows^)
         var tick = Int(self.time)
         self.r.advance(tick, self.time - Float64(tick), True)

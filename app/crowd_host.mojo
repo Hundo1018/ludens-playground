@@ -1,10 +1,10 @@
 """W11 (plan, the 3b crowd off the main thread): the step-7 crowd as its own wasm module, run in a Worker.
 
 It holds one CrowdState (the same class the page uses, app/crowd.mojo). The page passes the hub's pillar boxes as floats,
-steps the crowd each tick, and reads the rows back; the rows are the crowd's positions, offsets and goals. Built by
+steps the crowd each tick, and reads the rows back (app/crowd.mojo's `pack`). Built by
 scripts/build_crowd.sh; the exports are playground_crowd_* and the handle is an address in this module's memory.
 """
-from app.crowd import CrowdState, CrowdRow, positions_hash
+from app.crowd import CrowdState, new_crowd, pack, positions_hash
 from frontier.world import StaticBox
 from geometry.vec import Real, Vec3
 from wgpu import raw_alloc
@@ -12,10 +12,10 @@ from wgpu import raw_alloc
 
 struct CrowdHost(Movable):
     var st: CrowdState
-    var out: List[Float32]  # the last rows: x, z, offset, goal per member
+    var out: List[Float32]  # the last rows, packed
 
     def __init__(out self, n: Int, var boxes: List[StaticBox]) raises:
-        self.st = CrowdState(n, boxes)
+        self.st = new_crowd(n, boxes)
         self.out = List[Float32]()
 
 
@@ -58,16 +58,13 @@ def playground_crowd_step(handle: UInt64, dt: Float64) abi("C") -> Int32:
 
 @export
 def playground_crowd_rows(handle: UInt64) abi("C") -> UInt64:
-    """Refresh the rows (4 floats per member: x, z, offset, goal) and return their address in this module's memory."""
+    """Refresh the rows (app/crowd.mojo's `pack`) and return their address in this module's memory."""
     var h = _host(handle)
     try:
         var rows = h[].st.positions()
         h[].out = List[Float32]()
         for r in rows:
-            h[].out.append(Float32(Float64(r.x)))
-            h[].out.append(Float32(Float64(r.z)))
-            h[].out.append(Float32(r.offset))
-            h[].out.append(Float32(r.goal))
+            pack(r, h[].out)
         return UInt64(Int(h[].out.unsafe_ptr()))
     except e:
         print("playground_crowd_rows:", e)
@@ -75,8 +72,9 @@ def playground_crowd_rows(handle: UInt64) abi("C") -> UInt64:
 
 
 @export
-def playground_crowd_count(handle: UInt64) abi("C") -> Int32:
-    return Int32(len(_host(handle)[].out) // 4)
+def playground_crowd_rows_len(handle: UInt64) abi("C") -> Int32:
+    """The floats of the last rows, all members together."""
+    return Int32(len(_host(handle)[].out))
 
 
 @export
