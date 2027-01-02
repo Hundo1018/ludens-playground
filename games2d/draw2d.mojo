@@ -4,6 +4,7 @@ the native tests, and a deterministic direction for turrets.
 
 `frame_hash` folds every sprite and light into one number with integer arithmetic on quantised values (1/1024 world
 unit), so the native tests and the wasm64 module can compare what was drawn without a GPU."""
+from diag.bytes import FNV_OFFSET, fold
 from game.sprite_atlas import AtlasFrame, SpriteAtlas
 from game.scene2d import Scene2D
 from game.sprites import Sprite
@@ -31,25 +32,21 @@ def _q(v: Float64) -> UInt64:
     return UInt64(Int(v * 1024.0 + (0.5 if v >= 0 else -0.5)))
 
 
-def _mix(h: UInt64, v: UInt64) -> UInt64:
-    return (h ^ v) * UInt64(0x100000001B3)
-
-
 def frame_hash(f: Scene2D) -> UInt64:
-    var h = UInt64(0xCBF29CE484222325)
+    var h = FNV_OFFSET
     for s in f.sprites:
-        h = _mix(h, UInt64(s.layer * 1000003 + s.frame * 31 + s.order))
-        h = _mix(h, _q(s.x))
-        h = _mix(h, _q(s.y))
-        h = _mix(h, _q(s.scale_x))
-        h = _mix(h, _q(s.scale_y))
-        h = _mix(h, _q(s.angle))
-        h = _mix(h, _q(Float64(s.r)) ^ (_q(Float64(s.g)) << 16) ^ (_q(Float64(s.b)) << 32) ^ (_q(Float64(s.a)) << 48))
-        h = _mix(h, UInt64(Int(s.flip_x) + 2 * Int(s.visible) + 4 * s.blend.code()))
+        h = fold(h, UInt64(s.layer * 1000003 + s.frame * 31 + s.order))
+        h = fold(h, _q(s.x))
+        h = fold(h, _q(s.y))
+        h = fold(h, _q(s.scale_x))
+        h = fold(h, _q(s.scale_y))
+        h = fold(h, _q(s.angle))
+        h = fold(h, _q(Float64(s.r)) ^ (_q(Float64(s.g)) << 16) ^ (_q(Float64(s.b)) << 32) ^ (_q(Float64(s.a)) << 48))
+        h = fold(h, UInt64(Int(s.flip_x) + 2 * Int(s.visible) + 4 * s.blend.code()))
     for l in f.lights.lights:
-        h = _mix(h, _q(l.x) ^ (_q(l.y) << 24))
-        h = _mix(h, _q(l.radius) ^ (_q(Float64(l.intensity)) << 24))
-    h = _mix(h, _q(f.cam_x) ^ (_q(f.cam_y) << 24))
+        h = fold(h, _q(l.x) ^ (_q(l.y) << 24))
+        h = fold(h, _q(l.radius) ^ (_q(Float64(l.intensity)) << 24))
+    h = fold(h, _q(f.cam_x) ^ (_q(f.cam_y) << 24))
     return h
 
 

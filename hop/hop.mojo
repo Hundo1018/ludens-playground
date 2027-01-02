@@ -19,6 +19,7 @@ after each tick; no one-way platforms (#173); no wall jump (ludens-core #175); s
 #191: the games page draws hop/art.mojo.
 """
 
+from diag.bytes import FNV_OFFSET, fold
 from geometry.vec import Real, Vec3
 from physics.rigid6 import QuatBody6, Inertia3
 from physics.solver6 import ContactScene6
@@ -201,9 +202,9 @@ struct Hop(Movable):
         return (Real(1.0), press, held)
 
     def hash(self) -> UInt64:
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         var p = self.mover.cc.position
         for v in [Int(p[0] * 1000), Int(p[1] * 1000), self.ticks, self.landings, self.hard_landings, self.falls,
                   self.won_tick, Int(self.shake.trauma * 1000)]:
-            h = (h ^ UInt64(v)) * 0x100000001B3
+            h = fold(h, UInt64(v))
         return h

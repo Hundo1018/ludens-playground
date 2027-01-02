@@ -9,6 +9,7 @@ a ludens-core ContactScene6 and records the colliders' poses every tick in a Pos
 ludens-core's rewind_ray_cast against the poses of the tick the shooter saw, not the current tick.
 """
 from std.math import sqrt
+from diag.bytes import FNV_OFFSET, fnv1a, put, take
 from geometry.vec import Real, Vec3
 from geometry.quat import Quat
 from physics.rigid6 import Inertia3, QuatBody6, Pose6
@@ -21,8 +22,7 @@ comptime NP = 3  # players in the session the page and the native test run
 
 comptime MM_PER_STEP = 50  # a move of 127 is 6.35 m per tick at full stick; the tick is 1/60 s in the page
 comptime BOUND = 10000  # the arena floor is -10 m .. 10 m on each axis
-comptime FNV_OFFSET = UInt64(0xCBF29CE484222325)
-comptime FNV_PRIME = UInt64(0x100000001B3)
+comptime _TRUNCATED: StaticString = "frontier sim: state bytes end early"
 
 
 struct FrontierSim(NetSim):
@@ -58,18 +58,18 @@ struct FrontierSim(NetSim):
 
     def save(self) -> List[UInt8]:
         var out = List[UInt8]()
-        _put(out, self.now)
+        put(out, self.now)
         for p in range(self.count):
-            _put(out, self.x[p])
-            _put(out, self.z[p])
+            put(out, self.x[p])
+            put(out, self.z[p])
         return out^
 
     def load(mut self, data: List[UInt8]) raises:
         var pos = 0
-        self.now = _get(data, pos)
+        self.now = take[DType.int](data, pos, _TRUNCATED)
         for p in range(self.count):
-            self.x[p] = _get(data, pos)
-            self.z[p] = _get(data, pos)
+            self.x[p] = take[DType.int](data, pos, _TRUNCATED)
+            self.z[p] = take[DType.int](data, pos, _TRUNCATED)
 
     def hash(self) -> UInt64:
         var h = FNV_OFFSET
@@ -80,29 +80,8 @@ struct FrontierSim(NetSim):
         return h
 
 
-def _put(mut out: List[UInt8], v: Int):
-    """An Int as 8 little-endian bytes (two's complement)."""
-    var u = UInt64(v)
-    for k in range(8):
-        out.append(UInt8((u >> UInt64(8 * k)) & UInt64(255)))
-
-
-def _get(data: List[UInt8], mut pos: Int) raises -> Int:
-    if pos + 8 > len(data):
-        raise Error("frontier sim: state bytes end early")
-    var u = UInt64(0)
-    for k in range(8):
-        u |= UInt64(data[pos + k]) << UInt64(8 * k)
-    pos += 8
-    return Int(u)
-
-
 def _fnv(h: UInt64, v: Int) -> UInt64:
-    var out = h
-    var u = UInt64(v)
-    for k in range(8):
-        out = (out ^ ((u >> UInt64(8 * k)) & UInt64(255))) * FNV_PRIME
-    return out
+    return fnv1a(Span(v.as_bytes[endian=.little]()), h)
 
 
 comptime BODY_HX = 0.4  # a standing player's collider: 0.8 m wide and deep, 1.8 m tall, centre 0.9 m up

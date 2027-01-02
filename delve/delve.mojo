@@ -19,12 +19,14 @@ see the player within `SIGHT` tiles (Chebyshev distance, walls ignored) and step
 stairs by a breadth-first search over the `Grid` (`grid_next_step`), to be replaced by #174's grid A*.
 """
 
+from diag.bytes import FNV_OFFSET, fold, put, take
 from procedural.levelgen import bsp_rooms, Grid, Room
 from scheduler.rng import Pcg32, SplitMix64, range_i
 from gameplay.inventory import Inventory, LootTable
 from gameplay.flow import Flags, FlagKind
 from gameplay.save import SaveWriter, SaveReader
 
+comptime _TRUNCATED: StaticString = "delve: truncated save"
 comptime W = 40
 comptime H = 24
 comptime MIN_LEAF = 8
@@ -56,22 +58,6 @@ struct Actor(Copyable, ImplicitlyCopyable, Movable):
     var atk: Int
     var speed: Int
     var energy: Int
-
-
-def _put(mut b: List[UInt8], v: Int):
-    var u = UInt64(v)
-    for k in range(8):
-        b.append(UInt8((u >> UInt64(8 * k)) & 0xFF))
-
-
-def _get(b: List[UInt8], mut at: Int) raises -> Int:
-    if at + 8 > len(b):
-        raise Error("delve: truncated save")
-    var u = UInt64(0)
-    for k in range(8):
-        u |= UInt64(b[at + k]) << UInt64(8 * k)
-    at += 8
-    return Int(u)
 
 
 def grid_next_step(g: Grid, sx: Int, sy: Int, gx: Int, gy: Int) -> Tuple[Int, Int]:
@@ -317,17 +303,17 @@ struct Delve(Movable):
     def save_run(self) -> List[UInt8]:
         """Run state: seed, floor, turns, the actors and the inventory. The floor itself is rebuilt from the seed."""
         var b = List[UInt8]()
-        _put(b, Int(self.run_seed))
-        _put(b, self.floor)
-        _put(b, self.turns)
-        _put(b, self.deaths)
-        _put(b, len(self.actors))
+        put(b, Int(self.run_seed))
+        put(b, self.floor)
+        put(b, self.turns)
+        put(b, self.deaths)
+        put(b, len(self.actors))
         for a in self.actors:
             for v in [a.x, a.y, a.hp, a.atk, a.speed, a.energy]:
-                _put(b, v)
+                put(b, v)
         for k in range(len(self.inv.item)):
-            _put(b, self.inv.item[k])
-            _put(b, self.inv.count[k])
+            put(b, self.inv.item[k])
+            put(b, self.inv.count[k])
         var w = SaveWriter()
         w.add_raw("run", b)
         w.add_raw("profile", self.profile.to_bytes())
@@ -339,25 +325,25 @@ struct Delve(Movable):
             raise Error("delve: no run section")
         var b = r.raw("run")
         var at = 0
-        self.run_seed = UInt64(_get(b, at))
-        var floor = _get(b, at)
-        self.turns = _get(b, at)
-        self.deaths = _get(b, at)
+        self.run_seed = UInt64(take[DType.int](b, at, _TRUNCATED))
+        var floor = take[DType.int](b, at, _TRUNCATED)
+        self.turns = take[DType.int](b, at, _TRUNCATED)
+        self.deaths = take[DType.int](b, at, _TRUNCATED)
         self.enter_floor(floor)
-        var n = _get(b, at)
+        var n = take[DType.int](b, at, _TRUNCATED)
         var actors = List[Actor]()
         for _ in range(n):
-            var x = _get(b, at)
-            var y = _get(b, at)
-            var hp = _get(b, at)
-            var atk = _get(b, at)
-            var speed = _get(b, at)
-            var energy = _get(b, at)
+            var x = take[DType.int](b, at, _TRUNCATED)
+            var y = take[DType.int](b, at, _TRUNCATED)
+            var hp = take[DType.int](b, at, _TRUNCATED)
+            var atk = take[DType.int](b, at, _TRUNCATED)
+            var speed = take[DType.int](b, at, _TRUNCATED)
+            var energy = take[DType.int](b, at, _TRUNCATED)
             actors.append(Actor(x, y, hp, atk, speed, energy))
         self.actors = actors^
         for k in range(len(self.inv.item)):
-            self.inv.item[k] = _get(b, at)
-            self.inv.count[k] = _get(b, at)
+            self.inv.item[k] = take[DType.int](b, at, _TRUNCATED)
+            self.inv.count[k] = take[DType.int](b, at, _TRUNCATED)
         self.combat = Pcg32.seeded(sub_seed(self.run_seed, 0, P_COMBAT) ^ UInt64(self.turns))
         if r.has("profile"):
             self.profile.load(r.raw("profile"))
@@ -367,13 +353,13 @@ struct Delve(Movable):
         return (self.floor, self.actors[0].hp, self.profile.get(self.f_kills), self.profile.get(self.f_deepest))
 
     def hash(self) -> UInt64:
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         for v in [Int(self.run_seed), self.floor, self.turns, self.deaths, self.stairs_x, self.stairs_y,
                   self.profile.get(self.f_runs), self.profile.get(self.f_deepest), self.profile.get(self.f_kills)]:
-            h = (h ^ UInt64(v)) * 0x100000001B3
+            h = fold(h, UInt64(v))
         for a in self.actors:
             for v in [a.x, a.y, a.hp, a.energy]:
-                h = (h ^ UInt64(v)) * 0x100000001B3
+                h = fold(h, UInt64(v))
         for k in range(len(self.inv.item)):
-            h = (h ^ UInt64(self.inv.item[k] + 7 * self.inv.count[k])) * 0x100000001B3
+            h = fold(h, UInt64(self.inv.item[k] + 7 * self.inv.count[k]))
         return h

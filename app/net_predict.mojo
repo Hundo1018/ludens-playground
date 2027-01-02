@@ -12,8 +12,9 @@ k. FrontierSim moves each player from that player's own input alone, so the pred
 the client's inputs are the ones it sent. The shown client lags the server by the link's delay, not by a prediction
 error.
 """
+from diag.bytes import FNV_OFFSET, fold, put, take
 from gameplay.netcode import PlayerInput, SnapshotServer, SnapshotClient, SimLink
-from app.net_frontier import FrontierSim, NP, BOUND, MM_PER_STEP, FNV_OFFSET, FNV_PRIME
+from app.net_frontier import FrontierSim, NP, BOUND, MM_PER_STEP
 from gameplay.netcode import NetSim
 from geometry.vec import Real
 
@@ -21,6 +22,7 @@ comptime IDLE_FROM = 540  # the walk stops at this tick, 60 ticks before T = 600
 comptime PREDICT_T = 600
 comptime PREDICT_SEED = UInt64(55)
 comptime SEEN_HISTORY = 256  # ticks of positions CoupledSim keeps to judge player 0's move where its client saw the others
+comptime _TRUNCATED: StaticString = "coupled sim: state bytes end early"
 
 
 def walk(p: Int, t: Int) -> PlayerInput:
@@ -185,19 +187,6 @@ def coupled_walk(p: Int, t: Int) -> PlayerInput:
     return PlayerInput(t, p, Int8(mx), Int8(mz), 0)
 
 
-def _put_i(mut out: List[UInt8], v: Int):
-    for k in range(8):
-        out.append(UInt8((v >> (8 * k)) & 255))
-
-
-def _get_i(data: List[UInt8], mut pos: Int) raises -> Int:
-    var v = 0
-    for k in range(8):
-        v = v | (Int(data[pos]) << (8 * k))
-        pos += 1
-    return v
-
-
 def seen_input(i: PlayerInput, age: Int) -> PlayerInput:
     """Player 0's input with the age of the snapshot its client showed when it was made (ticks, 0 to 255) in the
     buttons byte, which CoupledSim with history > 0 reads."""
@@ -289,34 +278,34 @@ struct CoupledSim(NetSim):
 
     def save(self) -> List[UInt8]:
         var out = List[UInt8]()
-        _put_i(out, self.now)
+        put(out, self.now)
         for p in range(self.count):
-            _put_i(out, self.x[p])
-            _put_i(out, self.z[p])
+            put(out, self.x[p])
+            put(out, self.z[p])
         for k in range(len(self.rx)):
-            _put_i(out, self.rx[k])
-            _put_i(out, self.rz[k])
+            put(out, self.rx[k])
+            put(out, self.rz[k])
         return out^
 
     def load(mut self, data: List[UInt8]) raises:
         var pos = 0
-        self.now = _get_i(data, pos)
+        self.now = take[DType.int](data, pos, _TRUNCATED)
         for p in range(self.count):
-            self.x[p] = _get_i(data, pos)
-            self.z[p] = _get_i(data, pos)
+            self.x[p] = take[DType.int](data, pos, _TRUNCATED)
+            self.z[p] = take[DType.int](data, pos, _TRUNCATED)
         for k in range(len(self.rx)):
-            self.rx[k] = _get_i(data, pos)
-            self.rz[k] = _get_i(data, pos)
+            self.rx[k] = take[DType.int](data, pos, _TRUNCATED)
+            self.rz[k] = take[DType.int](data, pos, _TRUNCATED)
 
     def hash(self) -> UInt64:
         var h = FNV_OFFSET
-        h = (h ^ UInt64(self.now + 2147483648)) * FNV_PRIME
+        h = fold(h, UInt64(self.now + 2147483648))
         for p in range(self.count):
-            h = (h ^ UInt64(self.x[p] + 2147483648)) * FNV_PRIME
-            h = (h ^ UInt64(self.z[p] + 2147483648)) * FNV_PRIME
+            h = fold(h, UInt64(self.x[p] + 2147483648))
+            h = fold(h, UInt64(self.z[p] + 2147483648))
         for k in range(len(self.rx)):
-            h = (h ^ UInt64(self.rx[k] + 2147483648)) * FNV_PRIME
-            h = (h ^ UInt64(self.rz[k] + 2147483648)) * FNV_PRIME
+            h = fold(h, UInt64(self.rx[k] + 2147483648))
+            h = fold(h, UInt64(self.rz[k] + 2147483648))
         return h
 
 

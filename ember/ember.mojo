@@ -34,6 +34,7 @@ Everything a player sees or hears about a tick is an `Ev` in `events` (kind, pla
 them into hitstop, shake, rumble, particles, lights and sound. The rules never wait on them.
 """
 
+from diag.bytes import FNV_OFFSET, fold
 from std.math import sqrt
 from geometry.vec import Real, Vec2, Vec3
 from geometry.trig import sin, cos
@@ -610,7 +611,7 @@ def _sign(x: Real) -> Int:
 
 
 def _fnv(h: UInt64, v: Int) -> UInt64:
-    return (h ^ UInt64(v)) * 0x100000001B3
+    return fold(h, UInt64(v))
 
 
 struct Ember(Movable):
@@ -1657,7 +1658,7 @@ struct Ember(Movable):
         return e^
 
     def hash(self) -> UInt64:
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         var p = self.pc.pos
         for v in [
             self.ticks, self.phase.code(), self.room.index, Int(p[0] * 1000), Int(p[1] * 1000), Int(self.pc.vel[0] * 1000),

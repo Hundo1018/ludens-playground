@@ -18,6 +18,7 @@ Gaps the skills hit (ludens-core #174, grid tools): no A* or flow field on a til
 games page draws bastion/art.mojo.
 """
 
+from diag.bytes import FNV_OFFSET, fold
 from game.table import Table, table_load
 from scheduler.timers import TimerHeap, TimerFire, TimerQueue
 from ai.steering import follow_path
@@ -364,11 +365,11 @@ struct Bastion(Movable):
                     return
 
     def hash(self) -> UInt64:
-        var h = UInt64(14695981039346656037)
+        var h = FNV_OFFSET
         for v in [self.tick_n, self.wave, self.gold, self.lives, self.kills, self.leaks, self.shots, len(self.towers),
                   len(self.path), self.refused]:
-            h = (h ^ UInt64(v)) * 0x100000001B3
+            h = fold(h, UInt64(v))
         for e in self.enemies:
             for v in [Int(e.pos[0] * 1000), Int(e.pos[2] * 1000), e.hp, 1 if e.alive else 0]:
-                h = (h ^ UInt64(v)) * 0x100000001B3
+                h = fold(h, UInt64(v))
         return h

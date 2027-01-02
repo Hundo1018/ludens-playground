@@ -34,6 +34,7 @@ from procedural.ik_pose import shortest_arc
 from embed.world import unpack_body
 from procedural.camera_math import CameraPose, Frustum
 from std.math import sqrt
+from diag.bytes import FNV_OFFSET, fold
 from scheduler.rng import Pcg32
 
 comptime DT: Real = 1.0 / 60.0
@@ -122,8 +123,6 @@ comptime STAT_ROPE_SWING_MM = 18  # B2: the end ball's horizontal distance from 
 comptime STAT_FLAG_CORNER_MM = 19  # B3: the banner's free corner's distance from its rest position, mm; -1 before the camp
 comptime STAT_FLAG_PIN_UM = 20  # B3: the largest move of a pinned vertex, micrometres; -1 before the camp
 
-comptime FNV_PRIME = UInt64(0x100000001B3)
-
 
 def zone_of(x: Float64, z: Float64) -> Zone:
     if abs(x) < HUB_HALF and abs(z) < HUB_HALF:
@@ -208,15 +207,11 @@ def zone_color(zone: Zone) -> Vec3:
             return Vec3(0.36, 0.5, 0.62, 0.0)
 
 
-def _mix(h: UInt64, v: UInt64) -> UInt64:
-    return (h ^ v) * FNV_PRIME
-
-
 def cell_rng(seed: UInt64, ix: Int, iz: Int) -> Pcg32:
     """The generator of one cell (ludens-core's Pcg32), seeded from the world seed and the cell's coordinates, so a
     cell's scenery depends only on the seed and where it is. Seed 0 is the fixed world (the basis alone, as before seeds
     existed, ludens-engine #115)."""
-    return Pcg32.seeded(_mix(_mix(UInt64(0xCBF29CE484222325) ^ seed, UInt64(ix + 1000)), UInt64(iz + 1000)))
+    return Pcg32.seeded(fold(fold(FNV_OFFSET ^ seed, UInt64(ix + 1000)), UInt64(iz + 1000)))
 
 
 def cell_span(mut r: Pcg32, lo: Float64, hi: Float64) -> Float64:
@@ -593,12 +588,12 @@ struct Frontier(Movable):
 
     def hash(self) -> UInt64:
         var h = self.world.hash()
-        h = _mix(h, UInt64(self.tick))
-        h = _mix(h, UInt64(len(self.part.loaded)))
+        h = fold(h, UInt64(self.tick))
+        h = fold(h, UInt64(len(self.part.loaded)))
         for k in self.part.loaded:
-            h = _mix(h, UInt64(k))
-        h = _mix(h, UInt64(self.loads))
-        h = _mix(h, UInt64(self.unloads))
+            h = fold(h, UInt64(k))
+        h = fold(h, UInt64(self.loads))
+        h = fold(h, UInt64(self.unloads))
         return h
 
     # -------------------------------------------------------------------------------------------------- drawing
