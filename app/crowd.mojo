@@ -43,6 +43,7 @@ comptime ROOM = Real(1.6)  # floor per member (m2) that the band is widened for,
 comptime PILLAR_REACH = Real(5.0)  # the way bends from this far off a pillar; with 2.5, 4,096 members jammed at one for 27 s
 comptime PILLAR_KEEP = Real(1.1)  # nearer than this to a pillar the way also leads off it: the navmesh ends
 # 0.6 to 0.8 m off one, in steps of its cells, and a member pressed into such a step stands still
+comptime PASS_BY = Real(0.3)  # metres
 comptime ROUTES = 4
 
 
@@ -148,9 +149,11 @@ def start_spots(n: Int, mesh: NavMesh, boxes: List[StaticBox]) raises -> List[Ve
     return out^
 
 
-def lanes(spots: List[Vec3]) -> List[Real]:
+def lanes(spots: List[Vec3], boxes: List[StaticBox]) -> List[Real]:
     """The lane of each member: the crowd spreads over a band round ROUTE_R, wide enough for ROOM m2 each while there is
-    floor. Members keep the order they start in, from the centre out, so they need not cross to reach their lanes."""
+    floor. Members keep the order they start in, from the centre out, so they need not cross to reach their lanes. No lane
+    is nearer than PASS_BY to one that ends at a pillar: where the ways part before the pillar a member would be led to
+    the parting, and stay there."""
     var n = len(spots)
     var half = max(BAND, Real(n) * ROOM / (Real(16.0) * ROUTE_R))  # the band's area is about 4 (outer^2 - inner^2)
     var outer = min(ROUTE_R + half, LANE_OUT)
@@ -163,7 +166,12 @@ def lanes(spots: List[Vec3]) -> List[Real]:
     var out = List[Real](length=n, fill=ROUTE_R)
     for i in range(n):
         var f = (Real(i) + Real(0.5)) / Real(n)
-        out[by_radius.items[i]] = sqrt(inner * inner + f * (outer * outer - inner * inner))
+        var lane = sqrt(inner * inner + f * (outer * outer - inner * inner))
+        for b in boxes:
+            var ends = Wall(b).lane
+            if abs(lane - ends) < PASS_BY:
+                lane = ends + PASS_BY if lane > ends else ends - PASS_BY
+        out[by_radius.items[i]] = lane
     return out^
 
 
@@ -233,15 +241,19 @@ struct LoopFlow(Movable):
         for i in range(Self.SIDE * Self.SIDE):
             var x = Real(i % Self.SIDE) * Self.CELL - FLOOR
             var z = Real(i // Self.SIDE) * Self.CELL - FLOOR
+            # the weighted mean of the place's own lane and the lanes of the pillars near it. A pillar d of PILLAR_REACH away
+            # weighs (1 - d) / d against 1, so on its edge only it counts, however near another one is
             var v = loop_radius(x, z)
+            var weight = Real(1)
             for b in walls:
                 var ox = max(abs(x - b.x) - b.hx, Real(0))
                 var oz = max(abs(z - b.z) - b.hz, Real(0))
                 var away = sqrt(ox * ox + oz * oz)
                 var d = max(away - Real(0.6), Real(0)) / PILLAR_REACH
                 if d < Real(1):
-                    var at = b.lane
-                    v = at + (v - at) * d
+                    var w = (Real(1) - d) / max(d, Real(1e-4))
+                    v += (b.lane - v) * (w / (weight + w))
+                    weight += w
                 if away < PILLAR_KEEP and away > Real(0):
                     var f = (PILLAR_KEEP - away) / (away * Real(0.3))  # as strong as the way itself at 0.8 m
                     self.offx[i] += ox * f if x > b.x else -ox * f
@@ -419,7 +431,7 @@ struct CrowdSim[A: Avoidance](Movable):
         self.naive = NaiveWorld()
         self.mesh = mesh^
         self.flow = LoopFlow(boxes)
-        var lane = lanes(spots)
+        var lane = lanes(spots, boxes)
         populate(self.sparse, spots, lane, self.flow)
         populate(self.naive, spots, lane, self.flow)
         self.steer = Steering[Self.A](avoid^, params, body, lane^)

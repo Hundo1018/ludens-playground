@@ -196,6 +196,11 @@ def main() raises:
         _ = check_apart(s, n, pillars)
     s.check(same(check_apart(s, 2000, pillars), check_apart(s, 2000, pillars, naive=True)), "2,000 members: the backends agree exactly after 40 s")
     _ = check_apart(s, 2000, List[StaticBox]())
+    # Two wide pillars near each other (scripts/crowd_methods.py, seed 4): members used to turn on the spot before them.
+    var near = List[StaticBox]()
+    near.append(StaticBox(Vec3(2.33, 1.5, -14.51, 0.0), Vec3(0.86, 1.5, 0.86, 0.0)))
+    near.append(StaticBox(Vec3(4.57, 1.5, -9.24, 0.0), Vec3(0.65, 1.5, 0.65, 0.0)))
+    _ = check_apart(s, 200, near)
 
     # #181: who walks, from the smallest crowd to the largest the page takes (4096) and past it, where the 0.3 m points start. 268 and 432 are the first members the old
     # placement put inside a pillar's hole and off the floor.
