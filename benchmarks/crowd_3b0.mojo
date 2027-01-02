@@ -41,13 +41,7 @@ def oop_step(mut ms: List[Member], dt: Real):
 
 
 def median(mut xs: List[Float64]) -> Float64:
-    for i in range(1, len(xs)):
-        var v = xs[i]
-        var j = i
-        while j > 0 and xs[j - 1] > v:
-            xs[j] = xs[j - 1]
-            j -= 1
-        xs[j] = v
+    sort(xs)
     return xs[len(xs) // 2]
 
 
