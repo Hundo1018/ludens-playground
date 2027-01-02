@@ -21,6 +21,12 @@ while read -r name path rev; do
   echo "$rev" > "$dst/.rev"
   echo "deps: $name @ $rev"
 done < deps.lock
+# The pinned setup-native.sh compiles two C files that it downloads from wgpu-mojo's main branch, where they no longer
+# exist (wgpu-mojo #48). Let it read them from the exported copy, so the files belong to the pinned rev. Remove once
+# deps.lock pins a wgpu-mojo without REPO_RAW.
+if grep -q '^REPO_RAW=' build/deps/wgpu-mojo/scripts/setup-native.sh; then
+  sed -i "s#^REPO_RAW=.*#REPO_RAW=\"file://$PWD/build/deps/wgpu-mojo\"#" build/deps/wgpu-mojo/scripts/setup-native.sh
+fi
 # The engine's agent skills (.claude/skills/ludens-*) at the pinned rev. Not committed here (.gitignore): they follow
 # deps.lock, so a pin bump brings the matching skills.
 SKILLS=build/deps/ludens-engine/.claude/skills

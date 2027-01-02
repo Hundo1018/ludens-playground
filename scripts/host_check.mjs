@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { stallLimit } from './stall_limit.mjs';
 
 const [chrome, url, prefix, timeoutS = '150'] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), 'host-check-'));
@@ -12,7 +13,7 @@ const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu-san
   '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader',
   '--window-size=960,600', '--enable-logging=stderr', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = (c) => { proc.kill(); try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(c); };
-setTimeout(() => { console.log('host_check: timed out'); done(1); }, Number(timeoutS) * 1000);
+stallLimit('host_check', timeoutS, () => done(1));
 // Chrome's own log lines about the GPU process or WebGPU, printed at the end (a lost device or a GPU watchdog shows here)
 const chromeLog = [];
 let chromeTail = '';
